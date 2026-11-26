@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { AlertCircle, CheckCircle, Image as ImageIcon, Loader2 } from 'lucide-react';
 import type {
   CategoriaCatalogo,
@@ -15,6 +15,7 @@ interface FormularioReporteAdministrativoProps {
   readonly reporteParaEditar?: Reporte | null;
   readonly onExito: (respuesta: RespuestaCrearReporte | RespuestaEdicionReporte) => void;
   readonly onCancelar: () => void;
+  readonly onEstadoEnvioChange?: (enviando: boolean) => void;
 }
 
 function obtenerFechaHoy(): string {
@@ -25,14 +26,83 @@ function obtenerFechaHoy(): string {
   return `${anio}-${mes}-${dia}`;
 }
 
+function excedePuntosDeCodigo(texto: string, maximo: number): boolean {
+  return [...texto].length > maximo;
+}
+
 const CAMPUS_OPCIONES = [
   { valor: 'principal', etiqueta: 'Campus Principal' },
 ];
+
+interface ClasificacionUbicaciones {
+  readonly valida: boolean;
+  readonly aulasPorPiso: ReadonlyMap<number, readonly UbicacionCatalogo[]>;
+  readonly directas: readonly UbicacionCatalogo[];
+}
+
+function obtenerNumeroDeAula(nombre: string): number | null {
+  if (!nombre.startsWith('Aula ')) return null;
+
+  const sufijo = nombre.slice(5);
+  if (sufijo.length !== 3) return null;
+
+  for (const caracter of sufijo) {
+    if (caracter < '0' || caracter > '9') return null;
+  }
+
+  return Number(sufijo);
+}
+
+function obtenerPisoDeAula(nombre: string): number | null {
+  const numero = obtenerNumeroDeAula(nombre);
+  if (numero === null) return null;
+
+  if (numero >= 100 && numero <= 199) return 1;
+  if (numero >= 200 && numero <= 299) return 2;
+  if (numero >= 300 && numero <= 399) return 3;
+  if (numero >= 400 && numero <= 499) return 4;
+  return null;
+}
+
+function clasificarUbicaciones(
+  ubicaciones: readonly UbicacionCatalogo[],
+): ClasificacionUbicaciones {
+  const aulasPorPiso = new Map<number, UbicacionCatalogo[]>();
+  const directas: UbicacionCatalogo[] = [];
+  const numerosDeAula = new Set<number>();
+  let valida = true;
+
+  for (const ubicacion of ubicaciones) {
+    const piso = obtenerPisoDeAula(ubicacion.nombre);
+    if (piso !== null) {
+      const numero = obtenerNumeroDeAula(ubicacion.nombre);
+      if (numero === null || numerosDeAula.has(numero)) {
+        valida = false;
+        continue;
+      }
+      numerosDeAula.add(numero);
+      const aulas = aulasPorPiso.get(piso) || [];
+      aulas.push(ubicacion);
+      aulasPorPiso.set(piso, aulas);
+      continue;
+    }
+
+    if (ubicacion.nombre.startsWith('Aula')) {
+      valida = false;
+      continue;
+    }
+
+    directas.push(ubicacion);
+  }
+
+  return { valida, aulasPorPiso, directas };
+}
 
 const FormularioReporteAdministrativo: React.FC<FormularioReporteAdministrativoProps> = ({
   reporteParaEditar,
   onExito,
   onCancelar,
+  onEstadoEnvioChange,
 }) => {
   const esModoEdicion = Boolean(reporteParaEditar);
 
@@ -66,6 +136,7 @@ const FormularioReporteAdministrativo: React.FC<FormularioReporteAdministrativoP
   const [ubicacionOtro, setUbicacionOtro] = useState(
     () => reporteParaEditar?.ubicacion_otro || '',
   );
+  const [pisoSeleccionado, setPisoSeleccionado] = useState<number | null>(null);
   const [archivoImagen, setArchivoImagen] = useState<File | null>(null);
   const [previewImagen, setPreviewImagen] = useState<string | null>(null);
 
@@ -75,7 +146,29 @@ const FormularioReporteAdministrativo: React.FC<FormularioReporteAdministrativoP
 
   const [enviando, setEnviando] = useState(false);
   const [errorGeneral, setErrorGeneral] = useState<string | null>(null);
+  const [erroresLocales, setErroresLocales] = useState<Record<string, string>>({});
   const [mensajeExito, setMensajeExito] = useState<string | null>(null);
+
+  const esFallbackLegado = Boolean(
+    esModoEdicion
+    && reporteParaEditar?.campus === 'principals'
+    && !reporteParaEditar.ubicacion_id
+    && reporteParaEditar.ubicacion_otro?.trim(),
+  );
+  const usaFlujoNormal = campus === 'principal';
+  const clasificacionUbicaciones = useMemo(
+    () => clasificarUbicaciones(ubicaciones),
+    [ubicaciones],
+  );
+  const pisosDisponibles = useMemo(
+    () => [...clasificacionUbicaciones.aulasPorPiso.keys()].sort((a, b) => a - b),
+    [clasificacionUbicaciones],
+  );
+
+  const actualizarEstadoEnvio = (nuevoEstado: boolean) => {
+    setEnviando(nuevoEstado);
+    onEstadoEnvioChange?.(nuevoEstado);
+  };
 
   useEffect(() => {
     let montado = true;
@@ -124,10 +217,63 @@ const FormularioReporteAdministrativo: React.FC<FormularioReporteAdministrativoP
     };
   }, [campus]);
 
+  useEffect(() => {
+    if (!usaFlujoNormal || !ubicacionSeleccionada || ubicacionSeleccionada === 'otro') {
+      return;
+    }
+
+    const ubicacionActual = ubicaciones.find(
+      (ubicacion) => String(ubicacion.id) === ubicacionSeleccionada,
+    );
+    if (!ubicacionActual) return;
+
+    const piso = obtenerPisoDeAula(ubicacionActual.nombre);
+    if (piso !== null) setPisoSeleccionado(piso);
+  }, [ubicacionSeleccionada, ubicaciones, usaFlujoNormal]);
+
   const handleCambioCampus = (nuevoCampus: string) => {
     setCampus(nuevoCampus);
-    setUbicacionSeleccionada('');
-    setUbicacionOtro('');
+    setPisoSeleccionado(null);
+
+    if (
+      campus === 'principals'
+      && nuevoCampus === 'principal'
+      && ubicacionSeleccionada === 'otro'
+      && ubicacionOtro.trim()
+    ) {
+      return;
+    }
+
+    if (ubicacionSeleccionada !== 'otro') {
+      setUbicacionSeleccionada('');
+    }
+  };
+
+  const handleSeleccionarUbicacion = (valor: string) => {
+    setUbicacionSeleccionada(valor);
+    if (valor !== 'otro') setUbicacionOtro('');
+    if (erroresLocales.ubicacionSeleccionada || erroresLocales.ubicacionOtro) {
+      setErroresLocales((prev) => ({
+        ...prev,
+        ubicacionSeleccionada: '',
+        ubicacionOtro: '',
+      }));
+    }
+  };
+
+  const handleSeleccionarPiso = (piso: number) => {
+    if (ubicacionSeleccionada !== 'otro') {
+      const ubicacionActual = ubicaciones.find(
+        (ubicacion) => String(ubicacion.id) === ubicacionSeleccionada,
+      );
+      const pisoActual = ubicacionActual
+        ? obtenerPisoDeAula(ubicacionActual.nombre)
+        : null;
+      if (pisoActual !== null && pisoActual !== piso) {
+        setUbicacionSeleccionada('');
+      }
+    }
+    setPisoSeleccionado(piso);
   };
 
   const handleSeleccionarArchivo = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -162,45 +308,60 @@ const FormularioReporteAdministrativo: React.FC<FormularioReporteAdministrativoP
     if (enviando) return;
 
     setErrorGeneral(null);
+    setErroresLocales({});
     setMensajeExito(null);
 
+    const errores: Record<string, string> = {};
     const tit = titulo.trim();
     const desc = descripcion.trim();
     const cont = contacto.trim();
 
     if (!tit) {
-      setErrorGeneral('El título es requerido.');
-      return;
+      errores.titulo = 'El título es requerido.';
+    } else if (excedePuntosDeCodigo(tit, 255)) {
+      errores.titulo = 'El título admite como máximo 255 caracteres.';
     }
+
     if (!desc) {
-      setErrorGeneral('La descripción es requerida.');
-      return;
+      errores.descripcion = 'La descripción es requerida.';
     }
+
     if (!cont) {
-      setErrorGeneral('El contacto es requerido.');
-      return;
+      errores.contacto = 'El contacto es requerido.';
+    } else if (excedePuntosDeCodigo(cont, 255)) {
+      errores.contacto = 'El contacto admite como máximo 255 caracteres.';
     }
+
     if (!categoriaId) {
-      setErrorGeneral('Debes seleccionar una categoría.');
-      return;
+      errores.categoriaId = 'Debes seleccionar una categoría.';
     }
+
     if (!fechaIncidente) {
-      setErrorGeneral('La fecha del hallazgo es requerida.');
-      return;
-    }
-    const hoyStr = obtenerFechaHoy();
-    if (fechaIncidente > hoyStr) {
-      setErrorGeneral('La fecha del incidente no puede ser futura.');
-      return;
+      errores.fechaIncidente = 'La fecha del hallazgo es requerida.';
+    } else {
+      const hoyStr = obtenerFechaHoy();
+      if (fechaIncidente > hoyStr) {
+        errores.fechaIncidente = 'La fecha del incidente no puede ser futura.';
+      }
     }
 
     if (!ubicacionSeleccionada) {
-      setErrorGeneral('Debes seleccionar una ubicación en el campus o elegir "Otra ubicación no listada".');
-      return;
+      errores.ubicacionSeleccionada = 'Debes seleccionar una ubicación en el campus o elegir "Otra ubicación no listada".';
+    } else if (ubicacionSeleccionada === 'otro') {
+      const ubicacionLibre = ubicacionOtro.trim();
+      if (!ubicacionLibre) {
+        errores.ubicacionOtro = 'Debes especificar el detalle de la otra ubicación.';
+      } else if (excedePuntosDeCodigo(ubicacionLibre, 255)) {
+        errores.ubicacionOtro = 'La otra ubicación admite como máximo 255 caracteres.';
+      }
     }
 
-    if (ubicacionSeleccionada === 'otro' && !ubicacionOtro.trim()) {
-      setErrorGeneral('Debes especificar el detalle de la otra ubicación.');
+    if (!esModoEdicion && !archivoImagen) {
+      errores.archivoImagen = 'La fotografía del objeto encontrado es requerida.';
+    }
+
+    if (Object.keys(errores).length > 0) {
+      setErroresLocales(errores);
       return;
     }
 
@@ -214,7 +375,7 @@ const FormularioReporteAdministrativo: React.FC<FormularioReporteAdministrativoP
         : undefined;
 
     if (esModoEdicion && reporteParaEditar) {
-      setEnviando(true);
+      actualizarEstadoEnvio(true);
       try {
         const res = await editarReporte(reporteParaEditar.id, {
           titulo: tit,
@@ -240,7 +401,7 @@ const FormularioReporteAdministrativo: React.FC<FormularioReporteAdministrativoP
               'No es posible editar: el reporte está archivado o en un estado terminal (Devuelto/Donado).',
             );
           } else if (err.status === 404) {
-            setErrorGeneral('El reporte solicitado no existe o fue retirado del sistema (404).');
+            setErrorGeneral('No fue posible completar la edición solicitada (404). Inténtalo nuevamente.');
           } else if (err.esNoAutorizado) {
             setErrorGeneral('No tienes autorización para editar reportes.');
           } else if (err.esNoAutenticado) {
@@ -254,17 +415,17 @@ const FormularioReporteAdministrativo: React.FC<FormularioReporteAdministrativoP
           setErrorGeneral('Ocurrió un error inesperado al editar el reporte.');
         }
       } finally {
-        setEnviando(false);
+        actualizarEstadoEnvio(false);
       }
       return;
     }
 
     if (!archivoImagen) {
-      setErrorGeneral('La fotografía del objeto encontrado es requerida.');
+      setErroresLocales({ archivoImagen: 'La fotografía del objeto encontrado es requerida.' });
       return;
     }
 
-    setEnviando(true);
+    actualizarEstadoEnvio(true);
     try {
       const res = await crearReporteAdministrativo({
         titulo: tit,
@@ -299,252 +460,546 @@ const FormularioReporteAdministrativo: React.FC<FormularioReporteAdministrativoP
         setErrorGeneral('Ocurrió un error inesperado al enviar el reporte.');
       }
     } finally {
-      setEnviando(false);
+      actualizarEstadoEnvio(false);
     }
   };
 
+  const claseCampo =
+    'min-h-11 w-full rounded-xl border border-border-ui bg-paper px-3 py-2.5 text-sm text-text-main outline-none transition-[border-color,box-shadow,background-color] duration-200 placeholder:text-text-muted hover:border-brand/60 focus:border-brand focus:ring-2 focus:ring-brand/25 disabled:cursor-not-allowed disabled:bg-page disabled:opacity-60 motion-reduce:transition-none';
+
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
+    <form onSubmit={handleSubmit} className="space-y-5" aria-busy={enviando}>
       {errorGeneral && (
-        <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm flex items-start gap-2">
-          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+        <div
+          className="flex items-start gap-2 rounded-xl border border-danger/30 bg-danger-soft p-3 text-sm text-danger"
+          role="alert"
+        >
+          <AlertCircle className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
           <span>{errorGeneral}</span>
         </div>
       )}
 
       {mensajeExito && (
-        <div className="p-3 bg-green-50 border border-green-200 text-green-700 rounded-lg text-sm flex items-start gap-2">
-          <CheckCircle className="w-5 h-5 shrink-0 mt-0.5" />
+        <div
+          className="flex items-start gap-2 rounded-xl border border-success/30 bg-success-soft p-3 text-sm text-success"
+          role="status"
+        >
+          <CheckCircle className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
           <span>{mensajeExito}</span>
         </div>
       )}
 
-      {esModoEdicion ? (
-        <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-800">
-          <p className="font-semibold">Edición Auditada de Metadatos (A2)</p>
-          <p className="mt-0.5 text-blue-700">
-            Modificación de campos descriptivos institucionales. La fotografía, el estado y el tipo de reporte no se modifican desde este formulario.
-          </p>
-        </div>
-      ) : (
-        <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-800">
-          <p className="font-semibold">Reporte Administrativo de Objeto Encontrado</p>
-          <p className="mt-0.5 text-blue-700">
-            Todo reporte administrativo se registra como hallazgo y nace en custodia institucional con estado «En servicios».
-          </p>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="sm:col-span-2">
-          <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">
-            Título del Objeto <span className="text-red-500">*</span>
-          </label>
-          <input
-            type="text"
-            required
-            maxLength={100}
-            value={titulo}
-            onChange={(e) => setTitulo(e.target.value)}
-            placeholder="Ej. Mochila negra con útiles"
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900 placeholder:text-gray-500 bg-white focus:ring-2 focus:ring-[#fb8500] focus:border-transparent outline-none"
-            disabled={enviando}
-          />
-        </div>
-
-        <div className="sm:col-span-2">
-          <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">
-            Descripción Detallada <span className="text-red-500">*</span>
-          </label>
-          <textarea
-            required
-            rows={3}
-            maxLength={1000}
-            value={descripcion}
-            onChange={(e) => setDescripcion(e.target.value)}
-            placeholder="Detalles sobre características, marcas, color, contenido..."
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900 placeholder:text-gray-500 bg-white focus:ring-2 focus:ring-[#fb8500] focus:border-transparent outline-none"
-            disabled={enviando}
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">
-            Contacto del Informante / Custodio <span className="text-red-500">*</span>
-          </label>
-          <input
-            type="text"
-            required
-            maxLength={100}
-            value={contacto}
-            onChange={(e) => setContacto(e.target.value)}
-            placeholder="Ej. Oficina de Servicios Estudiantiles / Int. 1234"
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900 placeholder:text-gray-500 bg-white focus:ring-2 focus:ring-[#fb8500] focus:border-transparent outline-none"
-            disabled={enviando}
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">
-            Categoría Institucional <span className="text-red-500">*</span>
-          </label>
-          <select
-            required
-            value={categoriaId}
-            onChange={(e) =>
-              setCategoriaId(e.target.value ? Number(e.target.value) : '')
-            }
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white text-gray-900 focus:ring-2 focus:ring-[#fb8500] focus:border-transparent outline-none"
-            disabled={enviando || cargandoCatalogos}
-          >
-            {cargandoCatalogos ? (
-              <option value="">Cargando categorías...</option>
-            ) : (
-              categorias.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.nombre}
-                </option>
-              ))
-            )}
-          </select>
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">
-            Fecha del Hallazgo / Incidente <span className="text-red-500">*</span>
-          </label>
-          <input
-            type="date"
-            required
-            max={obtenerFechaHoy()}
-            value={fechaIncidente}
-            onChange={(e) => setFechaIncidente(e.target.value)}
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900 bg-white focus:ring-2 focus:ring-[#fb8500] focus:border-transparent outline-none"
-            disabled={enviando}
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">
-            Campus <span className="text-red-500">*</span>
-          </label>
-          <select
-            value={campus}
-            onChange={(e) => handleCambioCampus(e.target.value)}
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white text-gray-900 focus:ring-2 focus:ring-[#fb8500] focus:border-transparent outline-none"
-            disabled={enviando}
-          >
-            {CAMPUS_OPCIONES.map((c) => (
-              <option key={c.valor} value={c.valor}>
-                {c.etiqueta}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">
-            Ubicación en Campus <span className="text-red-500">*</span>
-          </label>
-          <select
-            required
-            value={ubicacionSeleccionada}
-            onChange={(e) => {
-              setUbicacionSeleccionada(e.target.value);
-              if (e.target.value !== 'otro') {
-                setUbicacionOtro('');
-              }
-            }}
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white text-gray-900 focus:ring-2 focus:ring-[#fb8500] focus:border-transparent outline-none"
-            disabled={enviando}
-          >
-            <option value="">-- Seleccionar ubicación del campus --</option>
-            {ubicaciones.map((ubi) => (
-              <option key={ubi.id} value={ubi.id}>
-                {ubi.nombre}
-              </option>
-            ))}
-            <option value="otro">Otra ubicación no listada</option>
-          </select>
-        </div>
-
-        {ubicacionSeleccionada === 'otro' && (
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">
-              Detalle de Otra Ubicación <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="text"
-              required
-              maxLength={200}
-              value={ubicacionOtro}
-              onChange={(e) => setUbicacionOtro(e.target.value)}
-              placeholder="Ej. Jardín central, cerca de cafetería"
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900 placeholder:text-gray-500 bg-white focus:ring-2 focus:ring-[#fb8500] focus:border-transparent outline-none"
-              disabled={enviando}
-            />
-            <p className="text-[11px] text-gray-500 mt-1">
-              Especifique el lugar donde se halló el objeto cuando no esté en el catálogo.
-            </p>
-          </div>
-        )}
-
-        {!esModoEdicion && (
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">
-              Fotografía del Objeto <span className="text-red-500">*</span>
-            </label>
-            <div className="flex flex-col sm:flex-row items-center gap-4 p-4 border-2 border-dashed border-gray-300 rounded-lg bg-gray-50">
-              {previewImagen ? (
-                <img
-                  src={previewImagen}
-                  alt="Vista previa"
-                  className="w-24 h-24 object-cover rounded-lg border border-gray-200"
-                />
-              ) : (
-                <div className="w-24 h-24 rounded-lg bg-gray-200 flex items-center justify-center text-gray-400">
-                  <ImageIcon className="w-8 h-8" />
-                </div>
-              )}
-              <div className="flex-1 text-center sm:text-left">
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png"
-                  onChange={handleSeleccionarArchivo}
-                  className="text-xs text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#fb8500] file:text-white hover:file:bg-[#e07500] cursor-pointer"
-                  disabled={enviando}
-                />
-                <p className="text-xs text-gray-600 mt-1">
-                  Formatos permitidos: JPG, PNG (máx. 5 MB).
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
+      <div className="rounded-xl border-l-4 border-brand bg-brand-soft px-4 py-3 text-sm text-text-main">
+        <p className="font-bold">
+          {esModoEdicion
+            ? 'Edición auditada de metadatos (A2)'
+            : 'Reporte administrativo de objeto encontrado'}
+        </p>
+        <p className="mt-1 text-xs leading-5 text-text-muted">
+          {esModoEdicion
+            ? 'La fotografía, el estado y el tipo de reporte no se modifican desde este formulario.'
+            : 'El hallazgo se registra en custodia institucional con estado «En servicios».'}
+        </p>
       </div>
 
-      <div className="pt-4 border-t border-gray-200 flex items-center justify-end gap-3">
+      <fieldset className="rounded-card border border-border-ui bg-page/60 p-4 sm:p-5">
+        <legend className="px-2 text-sm font-extrabold text-text-main">
+          Identificación del objeto
+        </legend>
+        <p className="mb-4 text-xs text-text-muted">
+          Describe el hallazgo y el contacto institucional responsable.
+        </p>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label htmlFor="reporte-titulo" className="mb-1.5 block text-sm font-bold text-text-main">
+              Título del objeto <span className="text-danger" aria-hidden="true">*</span>
+            </label>
+            <input
+              id="reporte-titulo"
+              type="text"
+              required
+              value={titulo}
+              onChange={(e) => {
+                setTitulo(e.target.value);
+                if (erroresLocales.titulo) {
+                  setErroresLocales((prev) => ({ ...prev, titulo: '' }));
+                }
+              }}
+              placeholder="Ej. Mochila negra con útiles"
+              className={claseCampo}
+              disabled={enviando}
+              aria-invalid={Boolean(erroresLocales.titulo)}
+              aria-describedby={erroresLocales.titulo ? 'reporte-titulo-error' : undefined}
+            />
+            {erroresLocales.titulo && (
+              <p id="reporte-titulo-error" className="mt-1 text-xs font-medium text-danger">
+                {erroresLocales.titulo}
+              </p>
+            )}
+          </div>
+
+          <div className="sm:col-span-2">
+            <label htmlFor="reporte-descripcion" className="mb-1.5 block text-sm font-bold text-text-main">
+              Descripción detallada <span className="text-danger" aria-hidden="true">*</span>
+            </label>
+            <textarea
+              id="reporte-descripcion"
+              required
+              rows={3}
+              value={descripcion}
+              onChange={(e) => {
+                setDescripcion(e.target.value);
+                if (erroresLocales.descripcion) {
+                  setErroresLocales((prev) => ({ ...prev, descripcion: '' }));
+                }
+              }}
+              placeholder="Detalles sobre características, marcas, color, contenido..."
+              className={claseCampo}
+              disabled={enviando}
+              aria-invalid={Boolean(erroresLocales.descripcion)}
+              aria-describedby={erroresLocales.descripcion ? 'reporte-descripcion-error' : undefined}
+            />
+            {erroresLocales.descripcion && (
+              <p id="reporte-descripcion-error" className="mt-1 text-xs font-medium text-danger">
+                {erroresLocales.descripcion}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="reporte-contacto" className="mb-1.5 block text-sm font-bold text-text-main">
+              Contacto del informante / custodio{' '}
+              <span className="text-danger" aria-hidden="true">*</span>
+            </label>
+            <input
+              id="reporte-contacto"
+              type="text"
+              required
+              value={contacto}
+              onChange={(e) => {
+                setContacto(e.target.value);
+                if (erroresLocales.contacto) {
+                  setErroresLocales((prev) => ({ ...prev, contacto: '' }));
+                }
+              }}
+              placeholder="Ej. Oficina de Servicios Estudiantiles / Int. 1234"
+              className={claseCampo}
+              disabled={enviando}
+              aria-invalid={Boolean(erroresLocales.contacto)}
+              aria-describedby={erroresLocales.contacto ? 'reporte-contacto-error' : undefined}
+            />
+            {erroresLocales.contacto && (
+              <p id="reporte-contacto-error" className="mt-1 text-xs font-medium text-danger">
+                {erroresLocales.contacto}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="reporte-categoria" className="mb-1.5 block text-sm font-bold text-text-main">
+              Categoría institucional <span className="text-danger" aria-hidden="true">*</span>
+            </label>
+            <div className="findu-select-control">
+              <select
+                id="reporte-categoria"
+                required
+                value={categoriaId}
+                onChange={(e) => {
+                  setCategoriaId(e.target.value ? Number(e.target.value) : '');
+                  if (erroresLocales.categoriaId) {
+                    setErroresLocales((prev) => ({ ...prev, categoriaId: '' }));
+                  }
+                }}
+                className="findu-select"
+                disabled={enviando || cargandoCatalogos}
+                aria-invalid={Boolean(erroresLocales.categoriaId)}
+                aria-describedby={erroresLocales.categoriaId ? 'reporte-categoria-error' : undefined}
+              >
+                {cargandoCatalogos ? (
+                  <option value="">Cargando categorías...</option>
+                ) : (
+                  categorias.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.nombre}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+            {erroresLocales.categoriaId && (
+              <p id="reporte-categoria-error" className="mt-1 text-xs font-medium text-danger">
+                {erroresLocales.categoriaId}
+              </p>
+            )}
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-card border border-border-ui bg-page/60 p-4 sm:p-5">
+        <legend className="px-2 text-sm font-extrabold text-text-main">
+          Fecha y ubicación
+        </legend>
+        <p className="mb-4 text-xs text-text-muted">
+          Ubica el hallazgo con los catálogos institucionales existentes.
+        </p>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="reporte-fecha" className="mb-1.5 block text-sm font-bold text-text-main">
+              Fecha del hallazgo / incidente{' '}
+              <span className="text-danger" aria-hidden="true">*</span>
+            </label>
+            <input
+              id="reporte-fecha"
+              type="date"
+              required
+              max={obtenerFechaHoy()}
+              value={fechaIncidente}
+              onChange={(e) => {
+                setFechaIncidente(e.target.value);
+                if (erroresLocales.fechaIncidente) {
+                  setErroresLocales((prev) => ({ ...prev, fechaIncidente: '' }));
+                }
+              }}
+              className={`${claseCampo} cursor-pointer`}
+              disabled={enviando}
+              aria-invalid={Boolean(erroresLocales.fechaIncidente)}
+              aria-describedby={erroresLocales.fechaIncidente ? 'reporte-fecha-error' : undefined}
+            />
+            {erroresLocales.fechaIncidente && (
+              <p id="reporte-fecha-error" className="mt-1 text-xs font-medium text-danger">
+                {erroresLocales.fechaIncidente}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="reporte-campus" className="mb-1.5 block text-sm font-bold text-text-main">
+              Campus <span className="text-danger" aria-hidden="true">*</span>
+            </label>
+            <div className="findu-select-control">
+              <select
+                id="reporte-campus"
+                value={esFallbackLegado && campus === 'principals' ? '' : campus}
+                onChange={(e) => handleCambioCampus(e.target.value)}
+                className="findu-select"
+                disabled={enviando}
+                aria-describedby={
+                  esFallbackLegado && campus === 'principals'
+                    ? 'reporte-campus-legado'
+                    : undefined
+                }
+              >
+                {esFallbackLegado && campus === 'principals' && (
+                  <option value="" disabled>
+                    Elegir Campus Principal para corregir al guardar
+                  </option>
+                )}
+                {CAMPUS_OPCIONES.map((c) => (
+                  <option key={c.valor} value={c.valor}>
+                    {c.etiqueta}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {esFallbackLegado && campus === 'principals' && (
+              <p
+                id="reporte-campus-legado"
+                className="mt-2 rounded-xl border border-warning/30 bg-warning-soft px-3 py-2 text-xs leading-5 text-text-main"
+              >
+                Campus guardado: <strong>principals</strong>. Se conservará sin cambios
+                mientras no elijas voluntariamente Campus Principal.
+              </p>
+            )}
+          </div>
+
+          {esFallbackLegado && campus === 'principals' ? (
+            <div>
+              <label htmlFor="reporte-ubicacion" className="mb-1.5 block text-sm font-bold text-text-main">
+                Ubicación guardada <span className="text-danger" aria-hidden="true">*</span>
+              </label>
+              <div className="findu-select-control">
+                <select
+                  id="reporte-ubicacion"
+                  required
+                  value={ubicacionSeleccionada}
+                  onChange={(e) => handleSeleccionarUbicacion(e.target.value)}
+                  className="findu-select"
+                  disabled={enviando}
+                  aria-invalid={Boolean(erroresLocales.ubicacionSeleccionada)}
+                  aria-describedby={
+                    erroresLocales.ubicacionSeleccionada
+                      ? 'reporte-ubicacion-error'
+                      : 'reporte-ubicacion-legado-ayuda'
+                  }
+                >
+                  <option value="otro">Otra ubicación no listada</option>
+                </select>
+              </div>
+              <p id="reporte-ubicacion-legado-ayuda" className="mt-1 text-xs text-text-muted">
+                El texto original se mantiene hasta que lo edites o elijas Campus Principal.
+              </p>
+              {erroresLocales.ubicacionSeleccionada && (
+                <p id="reporte-ubicacion-error" className="mt-1 text-xs font-medium text-danger">
+                  {erroresLocales.ubicacionSeleccionada}
+                </p>
+              )}
+            </div>
+          ) : usaFlujoNormal && clasificacionUbicaciones.valida ? (
+            <fieldset
+              className="min-w-0 sm:col-span-2"
+              aria-invalid={Boolean(erroresLocales.ubicacionSeleccionada)}
+              aria-describedby={
+                erroresLocales.ubicacionSeleccionada ? 'reporte-ubicacion-error' : undefined
+              }
+            >
+              <legend className="mb-2 text-sm font-bold text-text-main">
+                Ubicación en campus <span className="text-danger" aria-hidden="true">*</span>
+              </legend>
+
+              {pisosDisponibles.length > 0 && (
+                <div className="mb-4">
+                  <p className="mb-2 text-xs font-bold uppercase tracking-wide text-text-muted">
+                    Aulas por piso
+                  </p>
+                  <div className="flex flex-wrap gap-2" aria-label="Seleccionar piso">
+                    {pisosDisponibles.map((piso) => (
+                      <button
+                        key={piso}
+                        type="button"
+                        onClick={() => handleSeleccionarPiso(piso)}
+                        className={`min-h-11 rounded-full border px-4 py-2 text-sm font-bold transition-[background-color,border-color,box-shadow] duration-200 focus-visible:outline-brand motion-reduce:transition-none ${
+                          pisoSeleccionado === piso
+                            ? 'border-brand bg-brand text-ink shadow-sm'
+                            : 'border-border-ui bg-paper text-text-main hover:border-brand hover:bg-brand-soft'
+                        }`}
+                        aria-pressed={pisoSeleccionado === piso}
+                        disabled={enviando}
+                      >
+                        Piso {piso}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {pisoSeleccionado !== null && (
+                <div className="mb-4">
+                  <p className="mb-2 text-xs font-bold uppercase tracking-wide text-text-muted">
+                    Aulas del Piso {pisoSeleccionado}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                    {(clasificacionUbicaciones.aulasPorPiso.get(pisoSeleccionado) || []).map(
+                      (ubicacion) => (
+                        <label key={ubicacion.id} className="relative cursor-pointer">
+                          <input
+                            type="radio"
+                            name="reporte-ubicacion"
+                            value={ubicacion.id}
+                            checked={ubicacionSeleccionada === String(ubicacion.id)}
+                            onChange={(e) => handleSeleccionarUbicacion(e.target.value)}
+                            className="peer sr-only"
+                            required
+                            disabled={enviando}
+                          />
+                          <span className="flex min-h-11 items-center justify-center rounded-xl border border-border-ui bg-paper px-3 py-2 text-center text-sm font-semibold text-text-main transition-[background-color,border-color,box-shadow] duration-200 hover:border-brand hover:bg-brand-soft peer-checked:border-brand peer-checked:bg-brand-soft peer-checked:shadow-[inset_0_0_0_1px_var(--color-brand)] peer-focus-visible:ring-2 peer-focus-visible:ring-brand peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 motion-reduce:transition-none">
+                            {ubicacion.nombre}
+                          </span>
+                        </label>
+                      ),
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <p className="mb-2 text-xs font-bold uppercase tracking-wide text-text-muted">
+                Ubicaciones directas
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {clasificacionUbicaciones.directas.map((ubicacion) => (
+                  <label key={ubicacion.id} className="relative cursor-pointer">
+                    <input
+                      type="radio"
+                      name="reporte-ubicacion"
+                      value={ubicacion.id}
+                      checked={ubicacionSeleccionada === String(ubicacion.id)}
+                      onChange={(e) => handleSeleccionarUbicacion(e.target.value)}
+                      className="peer sr-only"
+                      required
+                      disabled={enviando}
+                    />
+                    <span className="flex min-h-11 items-center rounded-xl border border-border-ui bg-paper px-3 py-2 text-sm font-semibold text-text-main transition-[background-color,border-color,box-shadow] duration-200 hover:border-brand hover:bg-brand-soft peer-checked:border-brand peer-checked:bg-brand-soft peer-checked:shadow-[inset_0_0_0_1px_var(--color-brand)] peer-focus-visible:ring-2 peer-focus-visible:ring-brand peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 motion-reduce:transition-none">
+                      {ubicacion.nombre}
+                    </span>
+                  </label>
+                ))}
+                <label className="relative cursor-pointer">
+                  <input
+                    type="radio"
+                    name="reporte-ubicacion"
+                    value="otro"
+                    checked={ubicacionSeleccionada === 'otro'}
+                    onChange={(e) => handleSeleccionarUbicacion(e.target.value)}
+                    className="peer sr-only"
+                    required
+                    disabled={enviando}
+                  />
+                  <span className="flex min-h-11 items-center rounded-xl border border-border-ui bg-paper px-3 py-2 text-sm font-semibold text-text-main transition-[background-color,border-color,box-shadow] duration-200 hover:border-brand hover:bg-brand-soft peer-checked:border-brand peer-checked:bg-brand-soft peer-checked:shadow-[inset_0_0_0_1px_var(--color-brand)] peer-focus-visible:ring-2 peer-focus-visible:ring-brand peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 motion-reduce:transition-none">
+                    Otra ubicación no listada
+                  </span>
+                </label>
+              </div>
+
+              {erroresLocales.ubicacionSeleccionada && (
+                <p id="reporte-ubicacion-error" className="mt-2 text-xs font-medium text-danger">
+                  {erroresLocales.ubicacionSeleccionada}
+                </p>
+              )}
+            </fieldset>
+          ) : (
+            <div>
+              <label htmlFor="reporte-ubicacion" className="mb-1.5 block text-sm font-bold text-text-main">
+                Ubicación en campus <span className="text-danger" aria-hidden="true">*</span>
+              </label>
+              <div className="findu-select-control">
+                <select
+                  id="reporte-ubicacion"
+                  required
+                  value={ubicacionSeleccionada}
+                  onChange={(e) => handleSeleccionarUbicacion(e.target.value)}
+                  className="findu-select"
+                  disabled={enviando}
+                  aria-invalid={Boolean(erroresLocales.ubicacionSeleccionada)}
+                  aria-describedby={
+                    erroresLocales.ubicacionSeleccionada ? 'reporte-ubicacion-error' : undefined
+                  }
+                >
+                  <option value="">-- Seleccionar ubicación del campus --</option>
+                  {ubicaciones.map((ubicacion) => (
+                    <option key={ubicacion.id} value={ubicacion.id}>
+                      {ubicacion.nombre}
+                    </option>
+                  ))}
+                  <option value="otro">Otra ubicación no listada</option>
+                </select>
+              </div>
+              {erroresLocales.ubicacionSeleccionada && (
+                <p id="reporte-ubicacion-error" className="mt-1 text-xs font-medium text-danger">
+                  {erroresLocales.ubicacionSeleccionada}
+                </p>
+              )}
+            </div>
+          )}
+
+          {ubicacionSeleccionada === 'otro' && (
+            <div>
+              <label htmlFor="reporte-ubicacion-otra" className="mb-1.5 block text-sm font-bold text-text-main">
+                Detalle de otra ubicación <span className="text-danger" aria-hidden="true">*</span>
+              </label>
+              <input
+                id="reporte-ubicacion-otra"
+                type="text"
+                required
+                value={ubicacionOtro}
+                onChange={(e) => {
+                  setUbicacionOtro(e.target.value);
+                  if (erroresLocales.ubicacionOtro) {
+                    setErroresLocales((prev) => ({ ...prev, ubicacionOtro: '' }));
+                  }
+                }}
+                placeholder="Ej. Jardín central, cerca de cafetería"
+                className={claseCampo}
+                disabled={enviando}
+                aria-invalid={Boolean(erroresLocales.ubicacionOtro)}
+                aria-describedby={
+                  erroresLocales.ubicacionOtro
+                    ? 'reporte-ubicacion-otra-error reporte-ubicacion-otra-ayuda'
+                    : 'reporte-ubicacion-otra-ayuda'
+                }
+              />
+              {erroresLocales.ubicacionOtro && (
+                <p id="reporte-ubicacion-otra-error" className="mt-1 text-xs font-medium text-danger">
+                  {erroresLocales.ubicacionOtro}
+                </p>
+              )}
+              <p id="reporte-ubicacion-otra-ayuda" className="mt-1 text-xs text-text-muted">
+                Especifique el lugar cuando no esté en el catálogo.
+              </p>
+            </div>
+          )}
+        </div>
+      </fieldset>
+
+      {!esModoEdicion && (
+        <fieldset className="rounded-card border border-border-ui bg-page/60 p-4 sm:p-5">
+          <legend className="px-2 text-sm font-extrabold text-text-main">
+            Evidencia visual
+          </legend>
+          <label htmlFor="reporte-fotografia" className="mb-2 block text-sm font-bold text-text-main">
+            Fotografía del objeto <span className="text-danger" aria-hidden="true">*</span>
+          </label>
+          <div className="flex flex-col items-center gap-4 rounded-card border-2 border-dashed border-border-ui bg-paper p-4 sm:flex-row">
+            {previewImagen ? (
+              <img
+                src={previewImagen}
+                alt="Vista previa"
+                className="size-24 rounded-xl border border-border-ui object-cover"
+              />
+            ) : (
+              <div className="flex size-24 items-center justify-center rounded-xl bg-page text-text-muted">
+                <ImageIcon className="size-8" aria-hidden="true" />
+              </div>
+            )}
+            <div className="min-w-0 flex-1 text-center sm:text-left">
+              <input
+                id="reporte-fotografia"
+                type="file"
+                accept="image/jpeg,image/png"
+                onChange={(e) => {
+                  handleSeleccionarArchivo(e);
+                  if (erroresLocales.archivoImagen) {
+                    setErroresLocales((prev) => ({ ...prev, archivoImagen: '' }));
+                  }
+                }}
+                className="max-w-full text-xs text-text-muted file:mr-3 file:min-h-11 file:cursor-pointer file:rounded-full file:border-0 file:bg-brand file:px-4 file:py-2 file:text-xs file:font-bold file:text-ink hover:file:bg-brand-hover disabled:opacity-60"
+                disabled={enviando}
+                aria-invalid={Boolean(erroresLocales.archivoImagen)}
+                aria-describedby="reporte-fotografia-ayuda"
+              />
+              {erroresLocales.archivoImagen && (
+                <p className="mt-1 text-xs font-medium text-danger">
+                  {erroresLocales.archivoImagen}
+                </p>
+              )}
+              <p id="reporte-fotografia-ayuda" className="mt-1 text-xs text-text-muted">
+                Formatos permitidos: JPG, PNG (máx. 5 MB).
+              </p>
+            </div>
+          </div>
+        </fieldset>
+      )}
+
+      <div className="sticky bottom-0 -mx-1 flex flex-col-reverse gap-2 border-t border-border-ui bg-paper/95 px-1 pt-4 backdrop-blur-sm sm:flex-row sm:justify-end">
         <button
           type="button"
           onClick={onCancelar}
-          className="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors"
+          className="inline-flex min-h-11 items-center justify-center rounded-full border border-border-ui bg-paper px-5 py-2.5 text-sm font-bold text-text-main transition-[background-color,border-color] duration-200 hover:border-brand hover:bg-brand-soft focus-visible:outline-brand active:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
           disabled={enviando}
         >
           Cancelar
         </button>
         <button
           type="submit"
-          className="inline-flex items-center gap-2 px-5 py-2 bg-[#fb8500] hover:bg-[#e07500] text-white rounded-lg text-sm font-semibold transition-colors disabled:opacity-50"
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-ink shadow-xs transition-[background-color,box-shadow] duration-200 hover:bg-brand-hover focus-visible:outline-brand active:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
           disabled={enviando}
         >
-          {enviando && <Loader2 className="w-4 h-4 animate-spin" />}
+          {enviando && <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
           {enviando
             ? esModoEdicion
               ? 'Guardando cambios...'
               : 'Registrando hallazgo...'
             : esModoEdicion
-              ? 'Guardar Cambios'
-              : 'Registrar Reporte'}
+              ? 'Guardar cambios'
+              : 'Registrar reporte'}
         </button>
       </div>
     </form>

@@ -73,6 +73,7 @@ google-services.json
 # -------------------------
 findu-backend/uploads/*
 !findu-backend/uploads/.gitkeep
+seed_admin.sql
 
 # -------------------------
 # Testing / Coverage

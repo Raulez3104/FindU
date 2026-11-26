@@ -143,6 +143,7 @@ export interface EntradaTrazaHistorial {
   readonly valor_nuevo: string | null;
   readonly realizado_por: number;
   readonly tipo_realizado_por: 'usuario' | 'admin';
+  readonly realizado_por_nombre?: string;
   readonly fecha: string;
 }
 
