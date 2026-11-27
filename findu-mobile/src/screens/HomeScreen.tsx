@@ -5,11 +5,11 @@ import Header from '@/components/Header';
 import SearchBar from '@/components/SearchBar';
 import CategoryTabs from '@/components/CategoryTabs';
 import RecentItems from '@/components/RecentItems';
-import { listarReportes, type Reporte } from '@/services/reportService';
+import { listarReportes, type ReportePublico } from '@/services/reportService';
 import { TabType, LostItem } from '@/types';
 import '../../global.css';
 
-function reporteALostItem(reporte: Reporte): LostItem {
+function reporteALostItem(reporte: ReportePublico): LostItem {
   const ubicacion = reporte.ubicacion_nombre || reporte.ubicacion_otro || 'Sin ubicación';
   return {
     id: reporte.id,

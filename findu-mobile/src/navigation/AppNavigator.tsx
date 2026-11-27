@@ -52,15 +52,13 @@ function MyTabs() {
               <Text
                 className={`mt-1 w-16 text-center text-xs ${
                   focused ? 'font-semibold text-gray-950' : 'text-gray-500'
-                }`}
-              >
+                }`}>
                 {label}
               </Text>
             </View>
           );
         },
-      })}
-    >
+      })}>
       <Tab.Screen name="Home" component={HomeScreen} />
       <Tab.Screen name="Report" component={ReportScreen} />
       <Tab.Screen name="Profile" component={ProfileScreen} />
@@ -73,7 +71,7 @@ export default function AppNavigator() {
 
   if (loading) {
     return (
-      <View className="flex-1 justify-center items-center">
+      <View className="flex-1 items-center justify-center">
         <ActivityIndicator size="large" color="#fb8500" />
       </View>
     );

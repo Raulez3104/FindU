@@ -1146,7 +1146,7 @@ describe('GET /administradores/reportes protegido', () => {
     jest
       .spyOn(reportService, 'obtenerEstadisticas')
       .mockResolvedValue(estadisticas);
-    obtenerPorIdMock = jest.spyOn(reportService, 'obtenerPorId')
+    obtenerPorIdMock = jest.spyOn(reportService, 'obtenerPorIdAdministrativo')
       .mockResolvedValue(reporte);
   });
 
@@ -1182,8 +1182,8 @@ describe('GET /administradores/reportes protegido', () => {
         reportService.obtenerReportesAdministrativos,
       ).toHaveBeenCalledTimes(1);
       expect(reportService.obtenerEstadisticas).toHaveBeenCalledTimes(1);
-      expect(reportService.obtenerPorId).toHaveBeenCalledTimes(1);
-      expect(reportService.obtenerPorId).toHaveBeenCalledWith('20');
+      expect(reportService.obtenerPorIdAdministrativo).toHaveBeenCalledTimes(1);
+      expect(reportService.obtenerPorIdAdministrativo).toHaveBeenCalledWith('20');
     },
   );
 
@@ -1197,7 +1197,7 @@ describe('GET /administradores/reportes protegido', () => {
     expect(respuesta.status).toBe(401);
     expect(reportService.obtenerReportesAdministrativos).not.toHaveBeenCalled();
     expect(reportService.obtenerEstadisticas).not.toHaveBeenCalled();
-    expect(reportService.obtenerPorId).not.toHaveBeenCalled();
+    expect(reportService.obtenerPorIdAdministrativo).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -1213,7 +1213,7 @@ describe('GET /administradores/reportes protegido', () => {
     expect(pool.query).not.toHaveBeenCalled();
     expect(reportService.obtenerReportesAdministrativos).not.toHaveBeenCalled();
     expect(reportService.obtenerEstadisticas).not.toHaveBeenCalled();
-    expect(reportService.obtenerPorId).not.toHaveBeenCalled();
+    expect(reportService.obtenerPorIdAdministrativo).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -1230,7 +1230,7 @@ describe('GET /administradores/reportes protegido', () => {
     expect(respuesta.status).toBe(403);
     expect(reportService.obtenerReportesAdministrativos).not.toHaveBeenCalled();
     expect(reportService.obtenerEstadisticas).not.toHaveBeenCalled();
-    expect(reportService.obtenerPorId).not.toHaveBeenCalled();
+    expect(reportService.obtenerPorIdAdministrativo).not.toHaveBeenCalled();
   });
 
   test.each(['abc', '999'])(
@@ -1245,7 +1245,7 @@ describe('GET /administradores/reportes protegido', () => {
 
       expect(respuesta.status).toBe(404);
       expect(respuesta.body).toEqual({ message: 'Reporte no encontrado' });
-      expect(reportService.obtenerPorId).toHaveBeenCalledWith(id);
+      expect(reportService.obtenerPorIdAdministrativo).toHaveBeenCalledWith(id);
       expect(reportService.obtenerReportesAdministrativos).not.toHaveBeenCalled();
       expect(reportService.obtenerEstadisticas).not.toHaveBeenCalled();
     },

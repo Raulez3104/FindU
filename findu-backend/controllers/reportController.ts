@@ -81,10 +81,20 @@ function obtenerEstadisticas(_req: Request, res: Response) {
     });
 }
 
+async function obtenerCoincidencias(req: Request, res: Response, next: NextFunction) {
+  try {
+    const resultado = await reportService.obtenerCoincidencias(Number(req.params.id), req.actor!);
+    return res.status(200).json(resultado);
+  } catch (error) {
+    return next(error);
+  }
+}
+
 export {
   crear,
   obtenerTodos,
   obtenerPorUsuario,
   obtenerPorId,
   obtenerEstadisticas,
+  obtenerCoincidencias,
 };

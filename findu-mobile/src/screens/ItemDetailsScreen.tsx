@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Image,
-  Linking,
   Modal,
   ScrollView,
   Share,
@@ -12,13 +10,20 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { esReporteNoEncontrado, obtenerReporte, type Reporte } from '@/services/reportService';
+import {
+  esReporteNoEncontrado,
+  obtenerReporte,
+  obtenerReportePropio,
+  type ReportePublico,
+  type ReportePropio,
+} from '@/services/reportService';
 import { formatearFechaHoraVisible, formatearFechaVisible } from '@/utils/calendar';
 
 const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
-  const { id } = (route && route.params) || {};
+  const { id, modo, usuarioId } = (route && route.params) || {};
+  const esModoPropio = modo === 'propio';
   const [loading, setLoading] = useState(true);
-  const [data, setData] = useState<Reporte | null>(null);
+  const [data, setData] = useState<ReportePublico | ReportePropio | null>(null);
   const [noEncontrado, setNoEncontrado] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showImageModal, setShowImageModal] = useState(false);
@@ -34,7 +39,14 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
     setNoEncontrado(false);
     setError(null);
     try {
-      const reporte = await obtenerReporte(Number(id));
+      const reporte =
+        esModoPropio && Number.isSafeInteger(Number(usuarioId))
+          ? await obtenerReportePropio(Number(usuarioId), Number(id))
+          : await obtenerReporte(Number(id));
+      if (!reporte) {
+        setNoEncontrado(true);
+        return;
+      }
       setData(reporte);
     } catch (fallo) {
       console.error('Error al obtener el reporte:', fallo);
@@ -46,7 +58,7 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [esModoPropio, id, usuarioId]);
 
   useEffect(() => {
     void cargarReporte();
@@ -65,21 +77,6 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
     } catch (fallo) {
       console.error('Error al compartir:', fallo);
     }
-  };
-
-  const handleContact = () => {
-    if (!data?.contacto) {
-      Alert.alert('Contacto no disponible');
-      return;
-    }
-    const mailUrl = `mailto:${data.contacto}`;
-    Linking.canOpenURL(mailUrl).then((soportado) => {
-      if (soportado) {
-        void Linking.openURL(mailUrl);
-      } else {
-        Alert.alert('No se puede abrir el cliente de correo');
-      }
-    });
   };
 
   if (loading) {
@@ -239,7 +236,7 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
                 <Text className="mt-1 text-sm text-gray-700">
                   ID: <Text className="font-medium text-gray-900">{data.id}</Text>
                 </Text>
-                {data.contacto ? (
+                {esModoPropio && 'contacto' in data && data.contacto ? (
                   <Text className="mt-1 text-sm text-gray-700">
                     Contacto: <Text className="font-medium text-gray-900">{data.contacto}</Text>
                   </Text>
@@ -247,17 +244,10 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
               </View>
             </View>
 
-            <View className="mt-6 flex-row space-x-3">
-              <TouchableOpacity
-                onPress={handleContact}
-                className="flex-1 flex-row items-center justify-center space-x-2 rounded-2xl border border-gray-200 py-3">
-                <Ionicons name="mail" size={18} color="#065f46" />
-                <Text className="font-semibold text-green-700">Contactar</Text>
-              </TouchableOpacity>
-
+            <View className="mt-6 flex-row">
               <TouchableOpacity
                 onPress={handleShare}
-                className="flex-1 flex-row items-center justify-center space-x-2 rounded-2xl bg-[#fb8500] py-3">
+                className="flex-1 flex-row items-center justify-center rounded-2xl bg-[#fb8500] py-3">
                 <Ionicons name="share-social" size={18} color="#fff" />
                 <Text className="font-semibold text-white">Compartir</Text>
               </TouchableOpacity>

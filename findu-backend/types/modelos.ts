@@ -33,6 +33,14 @@ export interface PerfilAdministrador {
   readonly rol: RolAdministrativo;
 }
 
+export type ActorAutenticado =
+  | { readonly id: number; readonly ambito: 'estudiante' }
+  | {
+      readonly id: number;
+      readonly ambito: 'administrador';
+      readonly rol: RolAdministrativo;
+    };
+
 export interface IdentidadInstitucional {
   readonly correo: string;
   readonly nombre: string;

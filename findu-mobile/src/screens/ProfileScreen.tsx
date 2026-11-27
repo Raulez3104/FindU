@@ -15,13 +15,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { obtenerPerfil, type UsuarioPerfil } from '../services/userService';
-import { obtenerReportesUsuario, type Reporte } from '../services/reportService';
+import { obtenerReportesUsuario, type ReportePropio } from '../services/reportService';
 import { formatearFechaHoraVisible } from '../utils/calendar';
 
 const ProfileScreen = ({ navigation }: any) => {
   const { user, logout } = useAuth();
   const [perfil, setPerfil] = useState<UsuarioPerfil | null>(null);
-  const [reports, setReports] = useState<Reporte[]>([]);
+  const [reports, setReports] = useState<ReportePropio[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -224,7 +224,13 @@ const ProfileScreen = ({ navigation }: any) => {
               return (
                 <TouchableOpacity
                   key={reporte.id}
-                  onPress={() => navigation?.navigate('ItemDetails', { id: reporte.id })}
+                  onPress={() =>
+                    navigation?.navigate('ItemDetails', {
+                      id: reporte.id,
+                      modo: 'propio',
+                      usuarioId: user?.id,
+                    })
+                  }
                   className="flex-row items-center rounded-xl border-l-4 bg-white p-4 shadow-sm"
                   style={{
                     borderLeftColor: perdido ? '#ef4444' : '#10b981',

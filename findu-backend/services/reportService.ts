@@ -3,7 +3,9 @@ import type { PoolClient } from 'pg';
 
 import pool = require('../config/database');
 import * as contrato from './reportContract';
+import { programarProcesamientoReporte } from './matchingService';
 import type {
+  ActorAutenticado,
   AltaReporteResuelta,
   AutorReporte,
   DatosAltaReporte,
@@ -30,6 +32,7 @@ interface EntradaAltaReporte {
 
 interface OpcionesFecha {
   readonly hoy?: string;
+  readonly programarProcesamiento?: typeof programarProcesamientoReporte;
 }
 
 interface CambioEstadoReporte {
@@ -130,7 +133,7 @@ async function crearReporte(
   opciones: OpcionesFecha = {},
 ) {
   const alta = await resolverAlta(entrada, opciones);
-  return conTransaccion(async (client) => {
+  const resultadoCreado = await conTransaccion(async (client) => {
     const resultado = await client.query<FilaId>(`
       INSERT INTO reportes (usuario_id, administrador_id, titulo, descripcion, categoria_id,
         campus, ubicacion_id, ubicacion_otro, contacto, tipo_reporte, estado, imagen, fecha_incidente)
@@ -158,9 +161,24 @@ async function crearReporte(
 
     return { id, imagen: alta.imagen };
   });
+  const programarProcesamiento =
+    opciones.programarProcesamiento ?? programarProcesamientoReporte;
+  programarProcesamiento(resultadoCreado.id);
+  return resultadoCreado;
 }
 
-const proyeccionReporte = `
+const columnasPublicas = `
+  SELECT r.id, r.usuario_id, r.administrador_id,
+    CASE WHEN r.administrador_id IS NOT NULL THEN 'admin' ELSE 'usuario' END AS tipo_autor,
+    u.nombre AS usuario_nombre,
+    a.nombre AS administrador_nombre, r.titulo, r.descripcion,
+    r.categoria_id, c.nombre AS categoria_nombre,
+    TO_CHAR(r.fecha_incidente, 'YYYY-MM-DD') AS fecha_incidente,
+    TO_CHAR(r.fecha_creacion, 'YYYY-MM-DD HH24:MI') AS fecha,
+    r.campus, r.ubicacion_id, b.nombre AS ubicacion_nombre, r.ubicacion_otro,
+    r.imagen, r.tipo_reporte, r.estado, r.activo
+`;
+const columnasPrivadas = `
   SELECT r.id, r.usuario_id, r.administrador_id,
     CASE WHEN r.administrador_id IS NOT NULL THEN 'admin' ELSE 'usuario' END AS tipo_autor,
     u.nombre AS usuario_nombre, u.correo AS usuario_correo,
@@ -170,6 +188,8 @@ const proyeccionReporte = `
     TO_CHAR(r.fecha_creacion, 'YYYY-MM-DD HH24:MI') AS fecha,
     r.campus, r.ubicacion_id, b.nombre AS ubicacion_nombre, r.ubicacion_otro,
     r.imagen, r.tipo_reporte, r.estado, r.activo
+`;
+const desdeReporte = `
   FROM reportes r
   LEFT JOIN usuarios u ON r.usuario_id = u.id
   LEFT JOIN administradores a ON r.administrador_id = a.id
@@ -177,8 +197,13 @@ const proyeccionReporte = `
   LEFT JOIN ubicaciones b ON r.ubicacion_id = b.id
 `;
 
-async function consultarReportes(filtro: string, valores: unknown[] = []) {
-  const result = await pool.query<FilaReporte>(`${proyeccionReporte} ${filtro}`, valores);
+async function consultarReportes(
+  filtro: string,
+  valores: unknown[] = [],
+  privada = false,
+) {
+  const columnas = privada ? columnasPrivadas : columnasPublicas;
+  const result = await pool.query<FilaReporte>(`${columnas} ${desdeReporte} ${filtro}`, valores);
   return result.rows.map((reporte) => ({
     ...reporte, estado: contrato.presentarEstado(reporte.estado),
   }));
@@ -189,7 +214,7 @@ async function obtenerTodosLosReportes() {
 }
 
 async function obtenerReportesAdministrativos() {
-  return consultarReportes('ORDER BY r.fecha_creacion DESC');
+  return consultarReportes('ORDER BY r.fecha_creacion DESC', [], true);
 }
 
 function validarIdUsuarioRuta(valor: unknown) {
@@ -217,6 +242,7 @@ async function obtenerReportesPorUsuario(
   return consultarReportes(
     'WHERE r.usuario_id = $1 ORDER BY r.fecha_creacion DESC',
     [usuarioIdAutenticado],
+    true,
   );
 }
 
@@ -224,6 +250,67 @@ async function obtenerPorId(id: unknown) {
   if (!/^\d+$/.test(String(id)) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0) return undefined;
   const reportes = await consultarReportes('WHERE r.id = $1', [id]);
   return reportes[0];
+}
+
+async function obtenerPorIdAdministrativo(id: unknown) {
+  if (!/^\d+$/.test(String(id)) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0) return undefined;
+  const reportes = await consultarReportes('WHERE r.id = $1', [id], true);
+  return reportes[0];
+}
+
+async function obtenerCoincidencias(reporteId: number, actor: ActorAutenticado) {
+  const origen = await pool.query<{ id: number; usuario_id: number | null }>(
+    'SELECT id, usuario_id FROM reportes WHERE id = $1',
+    [reporteId],
+  );
+  const reporte = origen.rows[0];
+  if (!reporte) throw Object.assign(new Error('Reporte no encontrado'), { status: 404 });
+  if (actor.ambito === 'estudiante' && reporte.usuario_id !== actor.id) {
+    throw Object.assign(new Error('No puede consultar coincidencias de este reporte'), { status: 403 });
+  }
+  const resultado = await pool.query(
+    `SELECT c.id, c.puntuacion_similitud, c.tipo_similitud, c.estado,
+       jsonb_build_object(
+         'id', relacionado.id,
+         'usuario_id', relacionado.usuario_id,
+         'administrador_id', relacionado.administrador_id,
+         'tipo_autor', CASE WHEN relacionado.administrador_id IS NOT NULL THEN 'admin' ELSE 'usuario' END,
+         'usuario_nombre', u.nombre,
+         'administrador_nombre', a.nombre,
+         'titulo', relacionado.titulo,
+         'descripcion', relacionado.descripcion,
+         'categoria_id', relacionado.categoria_id,
+         'categoria_nombre', categoria.nombre,
+         'fecha_incidente', TO_CHAR(relacionado.fecha_incidente, 'YYYY-MM-DD'),
+         'fecha', TO_CHAR(relacionado.fecha_creacion, 'YYYY-MM-DD HH24:MI'),
+         'campus', relacionado.campus,
+         'ubicacion_id', relacionado.ubicacion_id,
+         'ubicacion_nombre', ubicacion.nombre,
+         'ubicacion_otro', relacionado.ubicacion_otro,
+         'imagen', relacionado.imagen,
+         'tipo_reporte', relacionado.tipo_reporte,
+         'estado', relacionado.estado,
+         'activo', relacionado.activo
+       ) AS reporte_relacionado
+     FROM coincidencias c
+     JOIN reportes relacionado ON relacionado.id = CASE
+       WHEN c.reporte_perdido_id = $1 THEN c.reporte_encontrado_id
+       ELSE c.reporte_perdido_id END
+     LEFT JOIN usuarios u ON u.id = relacionado.usuario_id
+     LEFT JOIN administradores a ON a.id = relacionado.administrador_id
+     LEFT JOIN categorias categoria ON categoria.id = relacionado.categoria_id
+     LEFT JOIN ubicaciones ubicacion ON ubicacion.id = relacionado.ubicacion_id
+     WHERE (c.reporte_perdido_id = $1 OR c.reporte_encontrado_id = $1)
+       AND c.estado = 'pendiente'
+       AND relacionado.activo = TRUE
+     ORDER BY c.puntuacion_similitud DESC, c.id ASC`,
+    [reporteId],
+  );
+  return {
+    reporte_id: reporteId,
+    aviso: 'Estas son posibles coincidencias; no confirman la propiedad del objeto.',
+    coincidencias: resultado.rows,
+  };
 }
 
 async function obtenerEstadisticas() {
@@ -312,6 +399,8 @@ export {
   obtenerReportesAdministrativos,
   obtenerReportesPorUsuario,
   obtenerPorId,
+  obtenerPorIdAdministrativo,
+  obtenerCoincidencias,
   obtenerEstadisticas,
   cambiarEstadoReporte,
   actualizarActivoReporte,

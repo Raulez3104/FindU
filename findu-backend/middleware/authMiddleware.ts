@@ -47,6 +47,11 @@ interface DependenciasAutenticadorAdministrativo
   obtenerAdministradorPorId?: ObtenerAdministradorPorId;
 }
 
+interface DependenciasAutenticadorMixto extends DependenciasVerificacion {
+  obtenerUsuarioPorId?: ObtenerUsuarioPorId;
+  obtenerAdministradorPorId?: ObtenerAdministradorPorId;
+}
+
 const adminService: ServicioAdministradores = require('../services/adminService');
 const userService: ServicioUsuarios = require('../services/userService');
 
@@ -240,20 +245,82 @@ function crearAutenticadorAdministrativo({
   };
 }
 
+function crearAutenticadorMixto({
+  obtenerConfiguracionJwt = cargarConfiguracionJwt,
+  obtenerUsuarioPorId = obtenerUsuarioActivoPorId,
+  obtenerAdministradorPorId = adminService.obtenerPorId,
+  verificarJwt = jwt.verify,
+}: DependenciasAutenticadorMixto = {}) {
+  return async function autenticarMixto(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ) {
+    const verificacion = verificarTokenDeSolicitud(req, {
+      obtenerConfiguracionJwt,
+      verificarJwt,
+    });
+    if (verificacion.estado === 'ausente') {
+      return res.status(401).json({ message: MENSAJE_AUTENTICACION_REQUERIDA });
+    }
+    if (verificacion.estado === 'invalido' || typeof verificacion.payload !== 'object') {
+      return res.status(401).json({ message: MENSAJE_SESION_INVALIDA });
+    }
+    const claims: Record<string, unknown> = verificacion.payload;
+    const id = convertirSubAId(claims.sub);
+    if (id === null) return res.status(401).json({ message: MENSAJE_SESION_INVALIDA });
+    try {
+      if (claims.ambito === 'estudiante') {
+        const usuario = await obtenerUsuarioPorId(id);
+        if (!usuario || usuario.activo !== true) {
+          return res.status(401).json({ message: MENSAJE_SESION_INVALIDA });
+        }
+        req.usuario = Object.freeze({
+          id: usuario.id,
+          nombre: usuario.nombre,
+          correo: usuario.correo,
+          foto: usuario.foto || null,
+        });
+        req.actor = Object.freeze({ id: usuario.id, ambito: 'estudiante' });
+        return next();
+      }
+      if (claims.ambito === 'administrador') {
+        const administrador = await obtenerAdministradorPorId(id);
+        if (!administrador || administrador.activo !== true) {
+          return res.status(401).json({ message: MENSAJE_SESION_INVALIDA });
+        }
+        req.administrador = adminService.construirPerfilAdministrativo(administrador);
+        req.actor = Object.freeze({
+          id: administrador.id,
+          ambito: 'administrador',
+          rol: administrador.rol,
+        });
+        return next();
+      }
+      return res.status(401).json({ message: MENSAJE_SESION_INVALIDA });
+    } catch (error) {
+      return next(error);
+    }
+  };
+}
+
 function bloquearRutaNoEstudiantil(_req: Request, res: Response) {
   return res.status(403).json({ message: MENSAJE_OPERACION_NO_HABILITADA });
 }
 
 const autenticar = crearAutenticador();
 const autenticarAdministrador = crearAutenticadorAdministrativo();
+const autenticarMixto = crearAutenticadorMixto();
 
 export {
   autenticar,
   autenticarAdministrador,
+  autenticarMixto,
   bloquearRutaNoEstudiantil,
   convertirSubAId,
   crearAutenticador,
   crearAutenticadorAdministrativo,
+  crearAutenticadorMixto,
   extraerTokenBearer,
   verificarTokenDeSolicitud,
 };

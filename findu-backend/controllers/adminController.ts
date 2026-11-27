@@ -67,7 +67,7 @@ async function obtenerReportePorId(
   next: NextFunction,
 ) {
   try {
-    const reporte = await reportService.obtenerPorId(req.params.id);
+    const reporte = await reportService.obtenerPorIdAdministrativo(req.params.id);
     if (!reporte) {
       return res.status(404).json({ message: 'Reporte no encontrado' });
     }

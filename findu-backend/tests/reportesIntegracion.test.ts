@@ -169,7 +169,8 @@ function tokenEstudiante(usuarioId: number) {
     { algorithm: 'HS256', issuer: configuracion.emisor, expiresIn: '1h' },
   );
 }
-const opciones = { hoy: '2026-10-22' };
+const programarProcesamiento = jest.fn();
+const opciones = { hoy: '2026-10-22', programarProcesamiento };
 
 describe('T3 correctiva: validación previa al INSERT según schema.sql', () => {
   test.each<TipoAutor>(['usuario', 'admin'])('INTEGER máximo permitido en autor %s, categoría y ubicación', (tipo) => conDatos(async (fila, client) => {
@@ -460,7 +461,7 @@ describe('T6: lecturas HTTP con PostgreSQL real', () => {
   test.each<[string, TipoAutor, boolean]>([
     ['listado', 'usuario', false], ['detalle', 'usuario', false], ['perfil', 'usuario', false],
     ['listado', 'admin', true], ['detalle', 'admin', true], ['perfil', 'usuario', true],
-  ])('%s devuelve contrato completo: %s, texto libre=%s', (consulta, tipo, libre) => conDatos(async (fila, client) => {
+  ])('%s aplica la proyección autorizada: %s, texto libre=%s', (consulta, tipo, libre) => conDatos(async (fila, client) => {
     const entrada = alta(fila);
     if (libre) {
       delete entrada.datos.ubicacion_id;
@@ -481,9 +482,12 @@ describe('T6: lecturas HTTP con PostgreSQL real', () => {
       id, usuario_id: tipo === 'usuario' ? fila.usuario : null,
       administrador_id: tipo === 'admin' ? fila.admin : null, tipo_autor: tipo,
       usuario_nombre: tipo === 'usuario' ? fila.marca : null,
-      usuario_correo: tipo === 'usuario' ? `${fila.marca}@example.invalid` : null,
+      ...(consulta === 'perfil'
+        ? { usuario_correo: `${fila.marca}@example.invalid` }
+        : {}),
       administrador_nombre: tipo === 'admin' ? fila.marca : null,
-      titulo: 'Objeto', descripcion: 'Descripción', contacto: 'Contacto',
+      titulo: 'Objeto', descripcion: 'Descripción',
+      ...(consulta === 'perfil' ? { contacto: 'Contacto' } : {}),
       categoria_id: fila.categoria, categoria_nombre: fila.marca,
       fecha_incidente: '2026-01-01', fecha, campus: fila.marca,
       ubicacion_id: libre ? null : fila.ubicacion.id,
@@ -530,6 +534,14 @@ describe('T6: lecturas HTTP con PostgreSQL real', () => {
 });
 
 describe('T4: creación e historial atómicos', () => {
+  test('usa el orquestador inyectado y no el procesamiento IA por defecto', () =>
+    conDatos(async (fila) => {
+      programarProcesamiento.mockClear();
+      const resultado = await crearReporte(alta(fila), opciones);
+      expect(programarProcesamiento).toHaveBeenCalledTimes(1);
+      expect(programarProcesamiento).toHaveBeenCalledWith(resultado.id);
+    }, 1));
+
   test.each<[TipoReporte, TipoReporte]>([
     ['perdido', 'encontrado'],
     ['encontrado', 'perdido'],

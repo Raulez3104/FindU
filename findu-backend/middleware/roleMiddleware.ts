@@ -84,6 +84,16 @@ function crearAutorizadorPorOperacion(
 }
 
 const autorizarLecturaAdministrativa = crearAutorizadorPorOperacion('lectura');
+function autorizarLecturaMixta(req: Request, res: Response, next: NextFunction) {
+  if (req.actor?.ambito === 'estudiante') return next();
+  if (
+    req.actor?.ambito === 'administrador' &&
+    esRolAutorizadoParaOperacion('lectura', req.actor.rol)
+  ) {
+    return next();
+  }
+  return res.status(403).json({ message: MENSAJE_OPERACION_NO_HABILITADA });
+}
 const autorizarAltaReporte = crearAutorizadorPorOperacion('alta');
 const autorizarRecepcionReporte = crearAutorizadorPorOperacion('recepcion');
 const autorizarDevolucionReporte = crearAutorizadorPorOperacion('devolucion');
@@ -99,6 +109,7 @@ export {
   crearAutorizadorPorRoles,
   crearAutorizadorPorOperacion,
   autorizarLecturaAdministrativa,
+  autorizarLecturaMixta,
   autorizarAltaReporte,
   autorizarRecepcionReporte,
   autorizarDevolucionReporte,

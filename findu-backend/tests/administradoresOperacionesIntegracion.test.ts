@@ -13,6 +13,8 @@ import type {
   EstadoReporte,
 } from '../types/modelos';
 import * as servicioOperaciones from '../services/servicioOperacionesReportes';
+import { cargarConfiguracionAi } from '../config/ai';
+import { procesarReporte } from '../services/matchingService';
 
 type AccesoTransaccional = Pick<PoolClient, 'query' | 'release'>;
 
@@ -124,6 +126,20 @@ async function crearReportePrueba(
     await client.query('UPDATE reportes SET estado = $1 WHERE id = $2', [estado, id]);
   }
   return id;
+}
+
+async function crearCoincidencia(
+  client: AccesoTransaccional,
+  perdidoId: number,
+  encontradoId: number,
+  estado: 'pendiente' | 'confirmada' | 'rechazada' | 'expirada',
+) {
+  await client.query(
+    `INSERT INTO coincidencias
+       (reporte_perdido_id, reporte_encontrado_id, puntuacion_similitud, tipo_similitud, estado)
+     VALUES ($1, $2, 0.91, 'texto', $3)`,
+    [perdidoId, encontradoId, estado],
+  );
 }
 
 describe('006A T4: Núcleo transaccional y auditoría con PostgreSQL real', () => {
@@ -1037,4 +1053,84 @@ describe('006A T4: Núcleo transaccional y auditoría con PostgreSQL real', () =
         expect(JSON.stringify(traza)).not.toContain('Dato ficticio de otra tabla');
       }
     }));
+});
+
+describe('Spec 009: coincidencias dentro de transacciones reales con rollback exterior', () => {
+  test.each(['devolucion', 'donacion', 'archivo'] as const)(
+    '%s expira la coincidencia pendiente dentro de la misma transacción',
+    (operacion) =>
+      conTransaccionPrueba(async (client) => {
+        const fixtures = await prepararFixtures(client);
+        const perdidoId = await crearReportePrueba(client, fixtures, {
+          tipo: 'perdido',
+          estado: 'perdido',
+        });
+        const encontradoId = await crearReportePrueba(client, fixtures, {
+          tipo: 'encontrado',
+          estado: 'en_servicios',
+        });
+        await crearCoincidencia(client, perdidoId, encontradoId, 'pendiente');
+
+        await servicioOperaciones.ejecutarOperacionReporte({
+          id: encontradoId,
+          operacion,
+          actor: fixtures.admin,
+          payload:
+            operacion === 'devolucion'
+              ? {
+                  nombre_receptor: 'Receptor de prueba',
+                  referencia_comprobante: 'Comprobante de prueba',
+                }
+              : undefined,
+        });
+
+        const coincidencia = (
+          await client.query(
+            'SELECT estado FROM coincidencias WHERE reporte_perdido_id = $1 AND reporte_encontrado_id = $2',
+            [perdidoId, encontradoId],
+          )
+        ).rows[0];
+        expect(coincidencia.estado).toBe('expirada');
+      }),
+  );
+
+  test.each(['confirmada', 'rechazada', 'expirada'] as const)(
+    'el reprocesamiento real no reactiva una coincidencia %s',
+    (estado) =>
+      conTransaccionPrueba(async (client) => {
+        const fixtures = await prepararFixtures(client);
+        const perdidoId = await crearReportePrueba(client, fixtures, {
+          tipo: 'perdido',
+          estado: 'perdido',
+        });
+        const encontradoId = await crearReportePrueba(client, fixtures, {
+          tipo: 'encontrado',
+          estado: 'encontrado',
+        });
+        const vector = `[${Array(1536).fill(0.2).join(',')}]`;
+        await client.query(
+          `INSERT INTO reporte_embeddings
+             (reporte_id, incrustacion_texto, modelo_utilizado)
+           VALUES ($1, $2::vector, 'gemini-embedding-001')`,
+          [perdidoId, vector],
+        );
+        await crearCoincidencia(client, perdidoId, encontradoId, estado);
+
+        await procesarReporte(encontradoId, {
+          generar: jest.fn().mockResolvedValue(Array(1536).fill(0.2)),
+          configuracion: cargarConfiguracionAi({ GEMINI_API_KEY: 'solo-prueba-inyectada' }),
+        });
+
+        const coincidencia = (
+          await client.query(
+            `SELECT estado, puntuacion_similitud
+             FROM coincidencias
+             WHERE reporte_perdido_id = $1 AND reporte_encontrado_id = $2`,
+            [perdidoId, encontradoId],
+          )
+        ).rows[0];
+        expect(coincidencia.estado).toBe(estado);
+        expect(Number(coincidencia.puntuacion_similitud)).toBe(0.91);
+      }),
+  );
 });

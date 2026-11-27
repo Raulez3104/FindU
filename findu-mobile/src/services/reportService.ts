@@ -2,17 +2,15 @@ import { isAxiosError } from 'axios';
 import { Platform } from 'react-native';
 import { api } from './api';
 
-export interface Reporte {
+export interface ReportePublico {
   id: number;
   usuario_id: number | null;
   administrador_id: number | null;
   tipo_autor: 'usuario' | 'admin';
   usuario_nombre: string | null;
-  usuario_correo: string | null;
   administrador_nombre: string | null;
   titulo: string;
   descripcion: string;
-  contacto: string;
   categoria_id: number;
   categoria_nombre: string;
   fecha_incidente: string;
@@ -27,6 +25,13 @@ export interface Reporte {
   estado: string;
   activo: boolean;
 }
+
+export interface ReportePropio extends ReportePublico {
+  usuario_correo: string | null;
+  contacto: string;
+}
+
+export type Reporte = ReportePropio;
 
 export interface DatosAltaReporte {
   titulo: string;
@@ -53,19 +58,27 @@ export interface AltaReporteRespuesta {
   imageUrl: string | null;
 }
 
-export async function listarReportes(): Promise<Reporte[]> {
-  const { data } = await api.get<Reporte[]>('/reportes');
+export async function listarReportes(): Promise<ReportePublico[]> {
+  const { data } = await api.get<ReportePublico[]>('/reportes');
   return data;
 }
 
-export async function obtenerReporte(id: number): Promise<Reporte> {
-  const { data } = await api.get<Reporte>(`/reportes/${id}`);
+export async function obtenerReporte(id: number): Promise<ReportePublico> {
+  const { data } = await api.get<ReportePublico>(`/reportes/${id}`);
   return data;
 }
 
-export async function obtenerReportesUsuario(usuarioId: number): Promise<Reporte[]> {
-  const { data } = await api.get<{ reports: Reporte[] }>(`/reportes/usuario/${usuarioId}`);
+export async function obtenerReportesUsuario(usuarioId: number): Promise<ReportePropio[]> {
+  const { data } = await api.get<{ reports: ReportePropio[] }>(`/reportes/usuario/${usuarioId}`);
   return data.reports;
+}
+
+export async function obtenerReportePropio(
+  usuarioId: number,
+  reporteId: number
+): Promise<ReportePropio | undefined> {
+  const reportes = await obtenerReportesUsuario(usuarioId);
+  return reportes.find((reporte) => reporte.id === reporteId);
 }
 
 export async function crearReporte(

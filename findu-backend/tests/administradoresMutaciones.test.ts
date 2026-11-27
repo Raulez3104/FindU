@@ -1,5 +1,10 @@
 import 'dotenv/config';
 
+jest.mock('../services/matchingService', () => ({
+  ...jest.requireActual('../services/matchingService'),
+  programarProcesamientoReporte: jest.fn(),
+}));
+
 import request = require('supertest');
 import path = require('path');
 import jwt = require('jsonwebtoken');
@@ -838,4 +843,3 @@ describe('006A T6: Recepción y traza base (POST .../recepcion y GET .../histori
       });
     }));
 });
-

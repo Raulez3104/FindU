@@ -7,6 +7,7 @@ import {
   validarFormaBasicaSolicitud,
   validarVerificacionDevolucion,
 } from './reportContract';
+import { expirarCoincidenciasPendientes } from './matchingService';
 import type {
   CandidatoCierreReporte,
   DatosEdicionReporte,
@@ -365,6 +366,10 @@ async function ejecutarOperacionReporte({
         decision.auditoria.detalles ? JSON.stringify(decision.auditoria.detalles) : null,
       ],
     );
+
+    if (operacion === 'devolucion' || operacion === 'donacion' || operacion === 'archivo') {
+      await expirarCoincidenciasPendientes(id, client);
+    }
 
     commitEnviado = true;
     await client.query('COMMIT');

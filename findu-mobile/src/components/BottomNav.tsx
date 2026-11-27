@@ -3,29 +3,28 @@ import { View, TouchableOpacity, Text } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
 
 const BottomNav: React.FC = () => {
-
   return (
-    <View className="absolute bottom-0 left-0 right-0 bg-white border-t border-gray-200 px-4 py-2">
-      <View className="flex-row justify-around items-center">
+    <View className="absolute bottom-0 left-0 right-0 border-t border-gray-200 bg-white px-4 py-2">
+      <View className="flex-row items-center justify-around">
         <TouchableOpacity className="items-center">
-          <View className="bg-[#fb8500] rounded-full p-3 mb-1">
+          <View className="mb-1 rounded-full bg-[#fb8500] p-3">
             <Icon name="map" size={24} color="white" />
           </View>
-          <Text className="text-[#fb8500] font-semibold text-xs">Mapa</Text>
+          <Text className="text-xs font-semibold text-[#fb8500]">Mapa</Text>
         </TouchableOpacity>
 
         <TouchableOpacity className="items-center">
-          <View className="p-3 mb-1">
+          <View className="mb-1 p-3">
             <Icon name="plus-square" size={24} color="#fb8500" />
           </View>
-          <Text className="text-[#fb8500] text-xs">Reportar</Text>
+          <Text className="text-xs text-[#fb8500]">Reportar</Text>
         </TouchableOpacity>
 
         <TouchableOpacity className="items-center">
-          <View className="p-3 mb-1">
+          <View className="mb-1 p-3">
             <Icon name="user" size={24} color="fb8500" />
           </View>
-          <Text className="text-[#fb8500] text-xs">Perfil</Text>
+          <Text className="text-xs text-[#fb8500]">Perfil</Text>
         </TouchableOpacity>
       </View>
     </View>
