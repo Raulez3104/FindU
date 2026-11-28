@@ -10,6 +10,7 @@ import ReportScreen from '@/screens/ReportScreen';
 import ProfileScreen from '@/screens/ProfileScreen';
 import LoginScreen from '@/screens/LoginScreen';
 import ItemDetailsScreen from '@/screens/ItemDetailsScreen';
+import ChatbotScreen from '@/screens/ChatbotScreen';
 import { useAuth } from '@/context/AuthContext';
 
 const Tab = createBottomTabNavigator();
@@ -44,6 +45,9 @@ function MyTabs() {
           } else if (route.name === 'Profile') {
             iconName = 'user';
             label = 'Perfil';
+          } else if (route.name === 'Chatbot') {
+            iconName = 'message-circle';
+            label = 'Asistente';
           }
 
           return (
@@ -61,6 +65,7 @@ function MyTabs() {
       })}>
       <Tab.Screen name="Home" component={HomeScreen} />
       <Tab.Screen name="Report" component={ReportScreen} />
+      <Tab.Screen name="Chatbot" component={ChatbotScreen} />
       <Tab.Screen name="Profile" component={ProfileScreen} />
     </Tab.Navigator>
   );

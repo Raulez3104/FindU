@@ -85,6 +85,33 @@ describe('embedding textual único', () => {
     }
   });
 
+  test('aborta fetch al vencer el timeout configurado', async () => {
+    jest.useFakeTimers();
+    try {
+      const fetchImpl = jest.fn((_url, init?: RequestInit) => new Promise<
+      Pick<Response, 'ok' | 'status' | 'json'>
+      >((_, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(Object.assign(new Error('abortado'), { name: 'AbortError' }));
+        });
+      }));
+      const resultado = generarEmbedding('texto', {
+        configuracion: cargarConfiguracionAi({
+          GEMINI_API_KEY: 'x',
+          AI_TIMEOUT_MS: '1234',
+        }),
+        fetchImpl,
+      });
+      const expectativa = expect(resultado).rejects.toMatchObject({ name: 'AbortError' });
+
+      await jest.advanceTimersByTimeAsync(1234);
+      await expectativa;
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('hace upsert idempotente usando modelo_utilizado', async () => {
     pool.query.mockResolvedValueOnce({ rowCount: 1, rows: [] });
     await persistirEmbedding(7, Array(1536).fill(0.1));
