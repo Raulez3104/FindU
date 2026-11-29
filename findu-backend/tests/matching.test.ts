@@ -6,6 +6,7 @@ jest.mock('../config/database', () => ({
 import poolReal = require('../config/database');
 import {
   expirarCoincidenciasPendientes,
+  guardarCoincidenciaSegura,
   procesarReporte,
 } from '../services/matchingService';
 import { cargarConfiguracionAi } from '../config/ai';
@@ -14,6 +15,61 @@ const pool = poolReal as unknown as { query: jest.Mock; connect: jest.Mock };
 
 describe('matching semántico', () => {
   beforeEach(() => jest.clearAllMocks());
+
+  test('la costura guarda una pareja nueva y su aviso sin administrar la transacción', async () => {
+    const client = { query: jest.fn() };
+    client.query
+      .mockResolvedValueOnce({
+        rows: [
+          { id: 3, usuario_id: 17, tipo_reporte: 'perdido', estado: 'perdido', activo: true },
+          { id: 8, usuario_id: 18, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true },
+        ],
+      })
+      .mockResolvedValueOnce({ rows: [{ id: 44 }] })
+      .mockResolvedValueOnce({ rows: [{ id: 70 }] });
+
+    const insertadas = await guardarCoincidenciaSegura(client as never, {
+      origenId: 8,
+      candidatoId: 3,
+      puntuacion: 0.91,
+    });
+
+    expect(insertadas).toBe(1);
+    expect(client.query.mock.calls.map(([sql]) => String(sql)))
+      .not.toEqual(expect.arrayContaining(['BEGIN', 'COMMIT', 'ROLLBACK']));
+    expect(client.query.mock.calls[1][1]).toEqual([3, 8, 0.91]);
+    expect(client.query.mock.calls[2][1]).toEqual([
+      17,
+      'Posible coincidencia disponible',
+      'Hay una posible coincidencia relacionada con uno de tus reportes. Revísala en FindU.',
+      8,
+      44,
+    ]);
+  });
+
+  test('la costura devuelve cero en conflicto, actualiza solo pendiente y no duplica aviso', async () => {
+    const client = { query: jest.fn() };
+    client.query
+      .mockResolvedValueOnce({
+        rows: [
+          { id: 3, usuario_id: 17, tipo_reporte: 'perdido', estado: 'perdido', activo: true },
+          { id: 8, usuario_id: 18, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true },
+        ],
+      })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [] });
+
+    const insertadas = await guardarCoincidenciaSegura(client as never, {
+      origenId: 8,
+      candidatoId: 3,
+      puntuacion: 0.91,
+    });
+
+    expect(insertadas).toBe(0);
+    expect(client.query.mock.calls[2][0]).toContain("AND estado = 'pendiente'");
+    expect(client.query.mock.calls.some(([sql]) => /INSERT INTO notificaciones/.test(String(sql))))
+      .toBe(false);
+  });
 
   test('omite de forma controlada un reporte cuya categoría no tiene etiqueta legible', async () => {
     const advertir = jest.fn();
@@ -46,10 +102,11 @@ describe('matching semántico', () => {
       .mockResolvedValueOnce({})
       .mockResolvedValueOnce({
         rows: [
-          { id: 3, tipo_reporte: 'perdido', estado: 'perdido', activo: true },
+          { id: 3, usuario_id: 17, tipo_reporte: 'perdido', estado: 'perdido', activo: true },
           { id: 8, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true },
         ],
       })
+      .mockResolvedValueOnce({ rows: [{ id: 44 }] })
       .mockResolvedValueOnce({})
       .mockResolvedValueOnce({});
 
@@ -63,7 +120,48 @@ describe('matching semántico', () => {
     expect(consultaCandidatos).not.toMatch(/campus\s*=/i);
     expect(consultaCandidatos).not.toMatch(/categoria_id\s*=/i);
     expect(client.query.mock.calls[2][1]).toEqual([3, 8, 0.91]);
-    expect(client.query.mock.calls[2][0]).toContain("WHERE coincidencias.estado = 'pendiente'");
+    expect(client.query.mock.calls[2][0]).toContain('DO NOTHING');
+    expect(client.query.mock.calls[3][1]).toEqual([
+      17,
+      'Posible coincidencia disponible',
+      'Hay una posible coincidencia relacionada con uno de tus reportes. Revísala en FindU.',
+      8,
+      44,
+    ]);
+  });
+
+  test('reprocesa solo una pareja pendiente sin crear otro aviso', async () => {
+    const client = { query: jest.fn(), release: jest.fn() };
+    pool.query
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 8, titulo: 'Mochila', descripcion: 'Negra', categoria_nombre: 'Bolsos',
+          tipo_reporte: 'encontrado',
+        }],
+      })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ id: 3, similitud: 0.91 }] });
+    pool.connect.mockResolvedValue(client);
+    client.query
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({
+        rows: [
+          { id: 3, usuario_id: 17, tipo_reporte: 'perdido', estado: 'perdido', activo: true },
+          { id: 8, usuario_id: 18, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true },
+        ],
+      })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rowCount: 1, rows: [] })
+      .mockResolvedValueOnce({});
+
+    await procesarReporte(8, {
+      generar: jest.fn().mockResolvedValue(Array(1536).fill(0.2)),
+      configuracion: cargarConfiguracionAi({ GEMINI_API_KEY: 'prueba' }),
+    });
+
+    expect(client.query.mock.calls[3][0]).toContain("AND estado = 'pendiente'");
+    expect(client.query.mock.calls.some(([sql]) => /INSERT INTO notificaciones/.test(String(sql))))
+      .toBe(false);
   });
 
   test('expira únicamente coincidencias pendientes dentro del acceso recibido', async () => {

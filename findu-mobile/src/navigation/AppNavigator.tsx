@@ -11,6 +11,7 @@ import ProfileScreen from '@/screens/ProfileScreen';
 import LoginScreen from '@/screens/LoginScreen';
 import ItemDetailsScreen from '@/screens/ItemDetailsScreen';
 import ChatbotScreen from '@/screens/ChatbotScreen';
+import NotificationScreen from '@/screens/NotificationScreen';
 import { useAuth } from '@/context/AuthContext';
 
 const Tab = createBottomTabNavigator();
@@ -87,6 +88,7 @@ export default function AppNavigator() {
       {user ? (
         <Stack.Navigator screenOptions={{ headerShown: false }}>
           <Stack.Screen name="AppTabs" component={MyTabs} />
+          <Stack.Screen name="Notifications" component={NotificationScreen} />
           <Stack.Screen name="ItemDetails" component={ItemDetailsScreen} />
         </Stack.Navigator>
       ) : (

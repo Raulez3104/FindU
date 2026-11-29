@@ -74,7 +74,12 @@ const HomeScreen: React.FC = () => {
 
   return (
     <View className="flex-1 bg-gray-50">
-      <Header />
+      <Header
+        onNotificationsPress={() => {
+          // @ts-ignore La navegación raíz contiene la pantalla fuera de las pestañas.
+          navigation.navigate('Notifications');
+        }}
+      />
       <SearchBar value={searchQuery} onChangeText={setSearchQuery} />
 
       <ScrollView className="flex-1">

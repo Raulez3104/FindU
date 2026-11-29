@@ -8,6 +8,7 @@ import userRoutes = require('./routes/userRoutes');
 import adminRoutes = require('./routes/adminRoutes');
 import catalogRoutes = require('./routes/catalogRoutes');
 import chatbotRoutes = require('./routes/chatbotRoutes');
+import notificationRoutes = require('./routes/notificationRoutes');
 import errorHandler = require('./middleware/errorHandler');
 
 const { rutasCategorias, rutasUbicaciones } = catalogRoutes;
@@ -20,6 +21,7 @@ app.use('/administradores', adminRoutes);
 app.use('/categorias', rutasCategorias);
 app.use('/ubicaciones', rutasUbicaciones);
 app.use('/chatbot', chatbotRoutes);
+app.use('/notificaciones', notificationRoutes);
 
 app.use(errorHandler);
 

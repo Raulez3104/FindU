@@ -7,6 +7,7 @@ import {
   generarEmbedding,
   persistirEmbedding,
 } from './embeddingService';
+import { crearNotificacionCoincidencia } from './notificationService';
 
 interface ReporteProcesable {
   readonly id: number;
@@ -26,6 +27,12 @@ interface AccesoQuery {
   query(texto: string, valores?: unknown[]): Promise<{ rowCount?: number | null; rows: any[] }>;
 }
 
+export interface CandidataCoincidencia {
+  readonly origenId: number;
+  readonly candidatoId: number;
+  readonly puntuacion: number;
+}
+
 const advertirPorDefecto = (mensaje: string) => console.warn(`[IA] ${mensaje}`);
 
 function vectorPg(vector: readonly number[]): string {
@@ -42,42 +49,63 @@ function esElegible(
         (reporte.estado === 'encontrado' || reporte.estado === 'en_servicios');
 }
 
-async function guardarCoincidenciaSegura(
-  origenId: number,
-  candidatoId: number,
-  puntuacion: number,
+export async function guardarCoincidenciaSegura(
+  client: PoolClient,
+  candidata: Readonly<CandidataCoincidencia>,
+): Promise<0 | 1 | null> {
+  const ids = [candidata.origenId, candidata.candidatoId].sort((a, b) => a - b);
+  const bloqueados = await client.query(
+    `SELECT id, usuario_id, tipo_reporte, estado, activo
+     FROM reportes WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`,
+    [ids],
+  );
+  if (bloqueados.rows.length !== 2 || !bloqueados.rows.every(esElegible)) {
+    return null;
+  }
+  const perdido = bloqueados.rows.find((fila) => fila.tipo_reporte === 'perdido');
+  const encontrado = bloqueados.rows.find((fila) => fila.tipo_reporte === 'encontrado');
+  if (!perdido || !encontrado) {
+    return null;
+  }
+  const insercion = await client.query(
+    `INSERT INTO coincidencias
+       (reporte_perdido_id, reporte_encontrado_id, puntuacion_similitud, tipo_similitud, estado)
+     VALUES ($1, $2, $3, 'texto', 'pendiente')
+     ON CONFLICT (reporte_perdido_id, reporte_encontrado_id) DO NOTHING
+     RETURNING id`,
+    [perdido.id, encontrado.id, candidata.puntuacion],
+  );
+  if (insercion.rows.length > 0) {
+    if (perdido.usuario_id !== null) {
+      await crearNotificacionCoincidencia(client, {
+        usuarioId: Number(perdido.usuario_id),
+        reporteEncontradoId: encontrado.id,
+        coincidenciaId: Number(insercion.rows[0].id),
+      });
+    }
+    return 1;
+  }
+  await client.query(
+    `UPDATE coincidencias
+     SET puntuacion_similitud = $3,
+         tipo_similitud = 'texto',
+         fecha_actualizacion = CURRENT_TIMESTAMP
+     WHERE reporte_perdido_id = $1
+       AND reporte_encontrado_id = $2
+       AND estado = 'pendiente'`,
+    [perdido.id, encontrado.id, candidata.puntuacion],
+  );
+  return 0;
+}
+
+async function guardarCandidataConTransaccion(
+  candidata: Readonly<CandidataCoincidencia>,
 ): Promise<void> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const ids = [origenId, candidatoId].sort((a, b) => a - b);
-    const bloqueados = await client.query(
-      `SELECT id, tipo_reporte, estado, activo
-       FROM reportes WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`,
-      [ids],
-    );
-    if (bloqueados.rows.length !== 2 || !bloqueados.rows.every(esElegible)) {
-      await client.query('ROLLBACK');
-      return;
-    }
-    const perdido = bloqueados.rows.find((fila) => fila.tipo_reporte === 'perdido');
-    const encontrado = bloqueados.rows.find((fila) => fila.tipo_reporte === 'encontrado');
-    if (!perdido || !encontrado) {
-      await client.query('ROLLBACK');
-      return;
-    }
-    await client.query(
-      `INSERT INTO coincidencias
-         (reporte_perdido_id, reporte_encontrado_id, puntuacion_similitud, tipo_similitud, estado)
-       VALUES ($1, $2, $3, 'texto', 'pendiente')
-       ON CONFLICT (reporte_perdido_id, reporte_encontrado_id) DO UPDATE
-         SET puntuacion_similitud = EXCLUDED.puntuacion_similitud,
-             tipo_similitud = 'texto',
-             fecha_actualizacion = CURRENT_TIMESTAMP
-       WHERE coincidencias.estado = 'pendiente'`,
-      [perdido.id, encontrado.id, puntuacion],
-    );
-    await client.query('COMMIT');
+    const insertadas = await guardarCoincidenciaSegura(client, candidata);
+    await client.query(insertadas === null ? 'ROLLBACK' : 'COMMIT');
   } catch (error) {
     try {
       await client.query('ROLLBACK');
@@ -147,7 +175,11 @@ export async function procesarReporte(
     [reporteId, vectorPg(vector), tipoOpuesto, configuracion.umbral],
   );
   for (const candidato of candidatos.rows) {
-    await guardarCoincidenciaSegura(reporteId, candidato.id, Number(candidato.similitud));
+    await guardarCandidataConTransaccion({
+      origenId: reporteId,
+      candidatoId: candidato.id,
+      puntuacion: Number(candidato.similitud),
+    });
   }
 }
 

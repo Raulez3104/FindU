@@ -8,6 +8,7 @@ import {
   validarVerificacionDevolucion,
 } from './reportContract';
 import { expirarCoincidenciasPendientes } from './matchingService';
+import { crearNotificacionCambioEstado } from './notificationService';
 import type {
   CandidatoCierreReporte,
   DatosEdicionReporte,
@@ -145,7 +146,7 @@ async function ejecutarOperacionReporte({
       const idsABloquear = id === contraparteId ? [id] : [id, contraparteId].sort((a, b) => a - b);
 
       const resultadoBloqueo = await client.query<FilaReporte>(
-        `SELECT id, tipo_reporte, estado, activo, titulo, descripcion, contacto,
+         `SELECT id, usuario_id, tipo_reporte, estado, activo, titulo, descripcion, contacto,
                 categoria_id, TO_CHAR(fecha_incidente, 'YYYY-MM-DD') AS fecha_incidente,
                 campus, ubicacion_id, ubicacion_otro, fecha_creacion
          FROM reportes
@@ -280,7 +281,7 @@ async function ejecutarOperacionReporte({
       }
     } else {
       const resultadoBloqueo = await client.query<FilaReporte>(
-        `SELECT id, tipo_reporte, estado, activo, titulo, descripcion, contacto,
+         `SELECT id, usuario_id, tipo_reporte, estado, activo, titulo, descripcion, contacto,
                 categoria_id, TO_CHAR(fecha_incidente, 'YYYY-MM-DD') AS fecha_incidente,
                 campus, ubicacion_id, ubicacion_otro, fecha_creacion
          FROM reportes
@@ -369,6 +370,17 @@ async function ejecutarOperacionReporte({
 
     if (operacion === 'devolucion' || operacion === 'donacion' || operacion === 'archivo') {
       await expirarCoincidenciasPendientes(id, client);
+    }
+
+    if (
+      reporte.usuario_id !== null &&
+      ['recepcion', 'devolucion', 'donacion', 'cierre'].includes(operacion)
+    ) {
+      await crearNotificacionCambioEstado(client, {
+        usuarioId: reporte.usuario_id,
+        reporteId: id,
+        estado: presentarEstado(decision.cambios.estado) ?? null,
+      });
     }
 
     commitEnviado = true;
