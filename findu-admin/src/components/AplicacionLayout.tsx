@@ -13,7 +13,9 @@ const AplicacionLayout: React.FC<AplicacionLayoutProps> = ({ admin, onLogout }) 
   const location = useLocation();
   const [menuCompactoAbierto, setMenuCompactoAbierto] = useState(false);
   const rutaConTransicion =
-    location.pathname === '/dashboard' || location.pathname === '/reportes';
+    location.pathname === '/dashboard' ||
+    location.pathname === '/reportes' ||
+    location.pathname === '/reclamos';
 
   const handleLogout = () => {
     onLogout();

@@ -17,6 +17,14 @@ import {
   type ReportePublico,
   type ReportePropio,
 } from '@/services/reportService';
+import {
+  crearReclamo,
+  esConflictoReclamo,
+  mensajeErrorReclamo,
+  obtenerReclamoPropio as obtenerProyeccionReclamo,
+  type EstadoReclamo,
+  type ProyeccionReclamoPropio,
+} from '@/services/reclamoService';
 import { formatearFechaHoraVisible, formatearFechaVisible } from '@/utils/calendar';
 
 const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
@@ -27,6 +35,24 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
   const [noEncontrado, setNoEncontrado] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showImageModal, setShowImageModal] = useState(false);
+  const [proyeccionReclamo, setProyeccionReclamo] = useState<ProyeccionReclamoPropio | null>(null);
+  const [reclamoLoading, setReclamoLoading] = useState(true);
+  const [reclamoEnviando, setReclamoEnviando] = useState(false);
+  const [reclamoError, setReclamoError] = useState<string | null>(null);
+  const [reclamoAviso, setReclamoAviso] = useState<string | null>(null);
+
+  const cargarReclamo = useCallback(async (reporteId: number) => {
+    setReclamoLoading(true);
+    setReclamoError(null);
+    try {
+      setProyeccionReclamo(await obtenerProyeccionReclamo(reporteId));
+    } catch (fallo) {
+      console.error('Error al obtener el reclamo propio:', fallo);
+      setReclamoError('No pudimos consultar tu reclamo para este reporte.');
+    } finally {
+      setReclamoLoading(false);
+    }
+  }, []);
 
   const cargarReporte = useCallback(async () => {
     if (id === undefined || id === null) {
@@ -48,6 +74,7 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
         return;
       }
       setData(reporte);
+      await cargarReclamo(Number(id));
     } catch (fallo) {
       console.error('Error al obtener el reporte:', fallo);
       if (esReporteNoEncontrado(fallo)) {
@@ -58,7 +85,7 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
     } finally {
       setLoading(false);
     }
-  }, [esModoPropio, id, usuarioId]);
+  }, [cargarReclamo, esModoPropio, id, usuarioId]);
 
   useEffect(() => {
     void cargarReporte();
@@ -77,6 +104,68 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
     } catch (fallo) {
       console.error('Error al compartir:', fallo);
     }
+  };
+
+  const handleCrearReclamo = async () => {
+    if (reclamoEnviando || !data) return;
+    setReclamoEnviando(true);
+    setReclamoError(null);
+    setReclamoAviso(null);
+    try {
+      const respuesta = await crearReclamo(data.id);
+      setProyeccionReclamo({
+        reclamos: [respuesta.reclamo],
+        reclamable: false,
+        motivo_no_reclamable: null,
+      });
+      setReclamoAviso(
+        respuesta.existente
+          ? 'Ya tenías un reclamo registrado para este objeto.'
+          : 'Reclamo registrado. Revisa las instrucciones en tus notificaciones.'
+      );
+    } catch (fallo) {
+      if (esConflictoReclamo(fallo)) {
+        await cargarReclamo(data.id);
+        setReclamoAviso('La disponibilidad cambió. Actualizamos el estado de tu reclamo.');
+      } else {
+        setReclamoError(mensajeErrorReclamo(fallo));
+      }
+    } finally {
+      setReclamoEnviando(false);
+    }
+  };
+
+  const reclamo = proyeccionReclamo?.reclamos[0];
+  const presentacionReclamo: Record<
+    EstadoReclamo,
+    { etiqueta: string; descripcion: string; fondo: string; texto: string }
+  > = {
+    pendiente: {
+      etiqueta: 'Pendiente',
+      descripcion:
+        'Apersónate en Servicios Estudiantiles con comprobantes de propiedad para continuar.',
+      fondo: '#FFF7ED',
+      texto: '#9A3412',
+    },
+    aprobado: {
+      etiqueta: 'Aprobado',
+      descripcion:
+        'Servicios Estudiantiles aprobó tu reclamo. Esto no confirma una devolución automática.',
+      fondo: '#ECFDF3',
+      texto: '#15803D',
+    },
+    rechazado: {
+      etiqueta: 'Rechazado',
+      descripcion: 'Este reclamo es definitivo y no puede reactivarse.',
+      fondo: '#FEF2F2',
+      texto: '#B91C1C',
+    },
+    cancelado: {
+      etiqueta: 'Cancelado',
+      descripcion: 'El reporte fue archivado. Este reclamo no puede reactivarse.',
+      fondo: '#F1F3F5',
+      texto: '#5E6472',
+    },
   };
 
   if (loading) {
@@ -242,6 +331,86 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
                   </Text>
                 ) : null}
               </View>
+            </View>
+
+            <View
+              accessibilityLabel={reclamo ? 'Estado de mi reclamo' : 'Reclamar objeto'}
+              className="mt-6 rounded-2xl border border-gray-200 bg-white p-4">
+              {reclamoLoading ? (
+                <View className="mt-4 flex-row items-center">
+                  <ActivityIndicator size="small" color="#FF4B00" />
+                  <Text className="ml-3 text-sm text-gray-600">Consultando disponibilidad…</Text>
+                </View>
+              ) : reclamoError ? (
+                <View className="mt-3">
+                  <Text accessibilityRole="alert" className="text-sm text-red-700">
+                    {reclamoError}
+                  </Text>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Reintentar consulta de mi reclamo"
+                    onPress={() => void cargarReclamo(data.id)}
+                    className="mt-3 min-h-12 items-center justify-center rounded-full border border-gray-900 px-5">
+                    <Text className="font-bold text-gray-950">Reintentar</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : reclamo ? (
+                <View className="mt-3">
+                  <Text className="mb-3 text-lg font-bold text-gray-950">Mi reclamo</Text>
+                  <View
+                    className="self-start rounded-full px-3 py-1.5"
+                    style={{ backgroundColor: presentacionReclamo[reclamo.estado].fondo }}>
+                    <Text
+                      className="text-sm font-bold"
+                      style={{ color: presentacionReclamo[reclamo.estado].texto }}>
+                      {presentacionReclamo[reclamo.estado].etiqueta}
+                    </Text>
+                  </View>
+                  <Text className="mt-3 text-sm leading-5 text-gray-700">
+                    {presentacionReclamo[reclamo.estado].descripcion}
+                  </Text>
+                </View>
+              ) : proyeccionReclamo?.reclamable ? (
+                <View className="mt-3">
+                  <Text className="text-base font-bold text-gray-950">¿Es tuyo?</Text>
+                  <Text className="mt-2 text-sm leading-5 text-gray-600">
+                    Registra tu interés sin confirmar propiedad. La validación es presencial.
+                  </Text>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel="Registrar reclamo por este objeto"
+                    accessibilityState={{ disabled: reclamoEnviando }}
+                    disabled={reclamoEnviando}
+                    onPress={() => void handleCrearReclamo()}
+                    className="mt-4 min-h-12 items-center justify-center rounded-full px-5"
+                    style={{
+                      backgroundColor: '#FF4B00',
+                      opacity: reclamoEnviando ? 0.55 : 1,
+                    }}>
+                    {reclamoEnviando ? (
+                      <ActivityIndicator size="small" color="#0B0C0E" />
+                    ) : (
+                      <Text className="font-bold" style={{ color: '#0B0C0E' }}>
+                        Es mío
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              ) : proyeccionReclamo?.motivo_no_reclamable === 'limite_pendientes' ? (
+                <Text className="mt-3 text-sm leading-5 text-amber-800">
+                  Este objeto alcanzó el límite de 10 reclamos pendientes.
+                </Text>
+              ) : (
+                <Text className="mt-3 text-sm leading-5 text-gray-600">
+                  Este reporte no admite un reclamo en este momento.
+                </Text>
+              )}
+
+              {reclamoAviso ? (
+                <Text accessibilityRole="alert" className="mt-3 text-sm text-green-800">
+                  {reclamoAviso}
+                </Text>
+              ) : null}
             </View>
 
             <View className="mt-6 flex-row">

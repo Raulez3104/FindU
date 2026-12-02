@@ -17,6 +17,17 @@ interface DatosCambioEstado {
   readonly estado: EstadoPresentado | null;
 }
 
+interface DatosReclamo {
+  readonly usuarioId: number;
+  readonly reporteId: number;
+  readonly resultado:
+    | 'registrado'
+    | 'aprobado'
+    | 'rechazado'
+    | 'auto_rechazado'
+    | 'auto_cancelado';
+}
+
 interface ParametrosListado {
   readonly limite?: unknown;
   readonly cursor_fecha?: unknown;
@@ -115,6 +126,43 @@ async function crearNotificacionCambioEstado(
   );
 }
 
+async function crearNotificacionReclamo(
+  acceso: AccesoNotificaciones,
+  datos: DatosReclamo,
+): Promise<void> {
+  const contenido = {
+    registrado: {
+      titulo: 'Reclamo registrado',
+      mensaje:
+        'Apersónate en Servicios Estudiantiles con comprobantes de propiedad para continuar con tu reclamo.',
+    },
+    aprobado: {
+      titulo: 'Actualización de tu reclamo',
+      mensaje: 'Tu reclamo fue aprobado por Servicios Estudiantiles.',
+    },
+    rechazado: {
+      titulo: 'Actualización de tu reclamo',
+      mensaje: 'Tu reclamo fue rechazado.',
+    },
+    auto_rechazado: {
+      titulo: 'Actualización de tu reclamo',
+      mensaje:
+        'Tu reclamo fue rechazado porque el objeto fue devuelto o donado.',
+    },
+    auto_cancelado: {
+      titulo: 'Actualización de tu reclamo',
+      mensaje:
+        'Tu reclamo fue cancelado porque el reporte fue archivado.',
+    },
+  }[datos.resultado];
+  await acceso.query(
+    `INSERT INTO notificaciones
+       (usuario_id, titulo, mensaje, tipo, reporte_relacionado_id, coincidencia_id, leido)
+     VALUES ($1, $2, $3, 'reclamo', $4, NULL, FALSE)`,
+    [datos.usuarioId, contenido.titulo, contenido.mensaje, datos.reporteId],
+  );
+}
+
 async function listarNotificaciones(
   usuarioId: number,
   parametros: ParametrosListado,
@@ -184,6 +232,7 @@ async function marcarNotificacionLeida(
 export {
   crearNotificacionCambioEstado,
   crearNotificacionCoincidencia,
+  crearNotificacionReclamo,
   listarNotificaciones,
   marcarNotificacionLeida,
 };

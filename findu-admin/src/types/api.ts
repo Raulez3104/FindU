@@ -234,3 +234,33 @@ export interface RespuestaReactivacionReporte {
   readonly activo: true;
   readonly cambiado: boolean;
 }
+
+export type EstadoReclamo = 'pendiente' | 'aprobado' | 'rechazado' | 'cancelado';
+
+export interface ReclamoAdministrativo {
+  readonly id: number;
+  readonly reporte_id: number;
+  readonly estado: EstadoReclamo;
+  readonly fecha_creacion: string;
+  readonly fecha_actualizacion: string;
+  readonly reporte: {
+    readonly id: number;
+    readonly titulo: string;
+    readonly estado: string;
+    readonly activo: boolean;
+  };
+  readonly reclamante: {
+    readonly id: number;
+    readonly nombre: string;
+  };
+}
+
+export interface PaginaReclamos {
+  readonly reclamos: readonly ReclamoAdministrativo[];
+  readonly siguiente_cursor: { readonly id: number } | null;
+}
+
+export interface RespuestaResolverReclamo {
+  readonly reclamo: ReclamoAdministrativo;
+  readonly cambiado: boolean;
+}

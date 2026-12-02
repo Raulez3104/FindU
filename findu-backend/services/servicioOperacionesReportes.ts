@@ -9,6 +9,7 @@ import {
 } from './reportContract';
 import { expirarCoincidenciasPendientes } from './matchingService';
 import { crearNotificacionCambioEstado } from './notificationService';
+import { cerrarReclamosPendientes } from './reclamoService';
 import type {
   CandidatoCierreReporte,
   DatosEdicionReporte,
@@ -370,6 +371,11 @@ async function ejecutarOperacionReporte({
 
     if (operacion === 'devolucion' || operacion === 'donacion' || operacion === 'archivo') {
       await expirarCoincidenciasPendientes(id, client);
+      await cerrarReclamosPendientes(client, {
+        reporteId: id,
+        administradorId: actor.id,
+        estado: operacion === 'archivo' ? 'cancelado' : 'rechazado',
+      });
     }
 
     if (

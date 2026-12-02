@@ -6,6 +6,7 @@ import poolReal = require('../config/database');
 import {
   crearNotificacionCambioEstado,
   crearNotificacionCoincidencia,
+  crearNotificacionReclamo,
   listarNotificaciones,
   marcarNotificacionLeida,
 } from '../services/notificationService';
@@ -57,6 +58,31 @@ describe('servicio de notificaciones internas', () => {
       23,
     ]);
     expect(acceso.query.mock.calls[1][1][2]).toBe('Tu reporte fue actualizado.');
+  });
+
+  test.each([
+    ['registrado', 'Reclamo registrado', 'Apersónate en Servicios Estudiantiles con comprobantes de propiedad para continuar con tu reclamo.'],
+    ['aprobado', 'Actualización de tu reclamo', 'Tu reclamo fue aprobado por Servicios Estudiantiles.'],
+    ['rechazado', 'Actualización de tu reclamo', 'Tu reclamo fue rechazado.'],
+    ['auto_rechazado', 'Actualización de tu reclamo', 'Tu reclamo fue rechazado porque el objeto fue devuelto o donado.'],
+    ['auto_cancelado', 'Actualización de tu reclamo', 'Tu reclamo fue cancelado porque el reporte fue archivado.'],
+  ] as const)('crea aviso de reclamo %s sin confirmar propiedad', async (
+    resultado,
+    titulo,
+    mensaje,
+  ) => {
+    const acceso = { query: jest.fn().mockResolvedValue({ rows: [] }) };
+    await crearNotificacionReclamo(acceso, {
+      usuarioId: 12,
+      reporteId: 23,
+      resultado,
+    });
+    expect(acceso.query).toHaveBeenCalledWith(
+      expect.stringContaining("'reclamo'"),
+      [12, titulo, mensaje, 23],
+    );
+    expect(String(acceso.query.mock.calls[0][0])).toContain('coincidencia_id, leido');
+    expect(String(acceso.query.mock.calls[0][0])).toContain('NULL, FALSE');
   });
 
   test('lista con la misma expresión normalizada para proyección, cursor y orden', async () => {

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   ChevronDown,
+  ClipboardCheck,
   Home,
   LogOut,
   Menu,
@@ -32,6 +33,12 @@ type OrigenMenuSesion = 'escritorio' | 'compacto' | null;
 const destinos: DestinoNavegacion[] = [
   { id: 'dashboard', icono: <Home size={18} />, texto: 'Inicio', ruta: '/dashboard' },
   { id: 'reportes', icono: <Package size={18} />, texto: 'Reportes', ruta: '/reportes' },
+  {
+    id: 'reclamos',
+    icono: <ClipboardCheck size={18} />,
+    texto: 'Reclamos',
+    ruta: '/reclamos',
+  },
   {
     id: 'usuarios',
     icono: <Users size={18} />,

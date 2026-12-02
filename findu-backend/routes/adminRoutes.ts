@@ -1,6 +1,7 @@
 import express from 'express';
 
 import * as adminController from '../controllers/adminController';
+import * as reclamoController from '../controllers/reclamoController';
 import upload = require('../config/upload');
 import { autenticarAdministrador } from '../middleware/authMiddleware';
 import {
@@ -27,6 +28,12 @@ router.post(
   parsearJsonRuta,
   manejarErrorJsonInvalido,
   adminController.login,
+);
+router.get(
+  '/reclamos',
+  autenticarAdministrador,
+  autorizarLecturaAdministrativa,
+  reclamoController.listarAdministrativos,
 );
 router.post(
   '/reportes',

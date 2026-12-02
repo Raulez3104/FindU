@@ -13,6 +13,23 @@ export default defineConfig({
         changeOrigin: true,
         secure: false,
       },
+      '/reclamos': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+        secure: false,
+        bypass(req) {
+          const aceptaHtml =
+            typeof req.headers.accept === 'string' &&
+            req.headers.accept.includes('text/html')
+          const esNavegacion =
+            (req.method === 'GET' || req.method === 'HEAD') &&
+            /^\/reclamos\/?(?:\?|$)/.test(req.url ?? '')
+
+          if (aceptaHtml && esNavegacion) {
+            return '/index.html'
+          }
+        },
+      },
       '/categorias': {
         target: 'http://localhost:3000',
         changeOrigin: true,

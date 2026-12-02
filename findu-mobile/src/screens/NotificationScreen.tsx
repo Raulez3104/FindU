@@ -28,6 +28,9 @@ function etiquetaTipo(tipo: string): string {
   if (tipo === 'cambio_estado') {
     return 'Cambio de estado';
   }
+  if (tipo === 'reclamo') {
+    return 'Reclamo';
+  }
   return tipo.replace(/_/g, ' ');
 }
 
@@ -135,6 +138,11 @@ const NotificationScreen = ({ navigation }: any) => {
       }
 
       if (notificacion.tipo === 'coincidencia') {
+        navigation.navigate('ItemDetails', { id: notificacion.reporte_relacionado_id });
+        return;
+      }
+
+      if (notificacion.tipo === 'reclamo') {
         navigation.navigate('ItemDetails', { id: notificacion.reporte_relacionado_id });
         return;
       }
