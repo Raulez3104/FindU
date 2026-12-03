@@ -2,6 +2,8 @@ import cors from 'cors';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import { opcionesCors } from './cors';
+import cabecerasSeguridad = require('../middleware/cabecerasSeguridad');
 
 let raizModulo = __dirname;
 while (!fs.existsSync(path.join(raizModulo, 'package.json'))) {
@@ -22,7 +24,8 @@ if (!fs.existsSync(uploadsDir)) {
 function createServer() {
   const app = express();
 
-  app.use(cors());
+  app.use(cabecerasSeguridad);
+  app.use(cors(opcionesCors()));
   app.use('/uploads', express.static(uploadsDir));
 
   return app;

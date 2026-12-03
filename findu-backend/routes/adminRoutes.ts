@@ -20,13 +20,38 @@ import {
   autorizarRecepcionReporte,
 } from '../middleware/roleMiddleware';
 import { validarIdRuta } from '../middleware/validarIdRuta';
+import {
+  claveCorreo,
+  limitadorLoginCorreo,
+  limitadorLoginIp,
+  claveIp,
+} from '../config/rateLimit';
 
 const router = express.Router();
+const loginPorCorreo = limitadorLoginCorreo();
+const loginPorIp = limitadorLoginIp();
+
+function reiniciarLoginExitoso(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction,
+) {
+  res.once('finish', () => {
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      loginPorCorreo.resetKey(claveCorreo(req));
+      loginPorIp.resetKey(claveIp(req));
+    }
+  });
+  return next();
+}
 
 router.post(
   '/login',
   parsearJsonRuta,
   manejarErrorJsonInvalido,
+  loginPorCorreo,
+  loginPorIp,
+  reiniciarLoginExitoso,
   adminController.login,
 );
 router.get(

@@ -9,11 +9,13 @@ import {
   manejarErrorJsonInvalido,
   parsearJsonRuta,
 } from '../middleware/jsonRuta';
+import { limitadorLoginGoogle } from '../config/rateLimit';
 
 const router = express.Router();
 
 router.post(
   '/iniciar-sesion-google',
+  limitadorLoginGoogle(),
   parsearJsonRuta,
   manejarErrorJsonInvalido,
   userController.iniciarSesionGoogle,

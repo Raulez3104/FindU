@@ -34,12 +34,12 @@ export interface Reporte {
   readonly usuario_id: number | null;
   readonly administrador_id: number | null;
   readonly tipo_autor: TipoAutor;
-  readonly usuario_nombre: string | null;
-  readonly usuario_correo: string | null;
-  readonly administrador_nombre: string | null;
+  readonly usuario_nombre?: string | null;
+  readonly usuario_correo?: string | null;
+  readonly administrador_nombre?: string | null;
   readonly titulo: string;
   readonly descripcion: string;
-  readonly contacto: string;
+  readonly contacto?: string | null;
   readonly categoria_id: number;
   readonly categoria_nombre: string | null;
   readonly fecha_incidente: string;

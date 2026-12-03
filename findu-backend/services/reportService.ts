@@ -170,8 +170,7 @@ async function crearReporte(
 const columnasPublicas = `
   SELECT r.id, r.usuario_id, r.administrador_id,
     CASE WHEN r.administrador_id IS NOT NULL THEN 'admin' ELSE 'usuario' END AS tipo_autor,
-    u.nombre AS usuario_nombre,
-    a.nombre AS administrador_nombre, r.titulo, r.descripcion,
+    r.titulo, r.descripcion,
     r.categoria_id, c.nombre AS categoria_nombre,
     TO_CHAR(r.fecha_incidente, 'YYYY-MM-DD') AS fecha_incidente,
     TO_CHAR(r.fecha_creacion, 'YYYY-MM-DD HH24:MI') AS fecha,
@@ -275,8 +274,6 @@ async function obtenerCoincidencias(reporteId: number, actor: ActorAutenticado) 
          'usuario_id', relacionado.usuario_id,
          'administrador_id', relacionado.administrador_id,
          'tipo_autor', CASE WHEN relacionado.administrador_id IS NOT NULL THEN 'admin' ELSE 'usuario' END,
-         'usuario_nombre', u.nombre,
-         'administrador_nombre', a.nombre,
          'titulo', relacionado.titulo,
          'descripcion', relacionado.descripcion,
          'categoria_id', relacionado.categoria_id,

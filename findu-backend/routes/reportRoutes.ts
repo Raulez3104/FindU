@@ -11,17 +11,24 @@ import {
 } from '../middleware/reclamoContract';
 import { autorizarLecturaMixta } from '../middleware/roleMiddleware';
 import { validarIdRuta } from '../middleware/validarIdRuta';
+import {
+  limitadorCoincidencias,
+  limitadorCrearReporte,
+  limitadorLecturaPublicaCompartido,
+  limitadorReclamar,
+} from '../config/rateLimit';
 
 const router = express.Router();
 const parsearCuerpoReclamo = express.json({ strict: false });
 
-router.post('/', autenticar, upload.single('image'), reportController.crear);
-router.get('/', reportController.obtenerTodos);
-router.get('/stats', reportController.obtenerEstadisticas);
+router.post('/', autenticar, limitadorCrearReporte(), upload.single('image'), reportController.crear);
+router.get('/', limitadorLecturaPublicaCompartido, reportController.obtenerTodos);
+router.get('/stats', limitadorLecturaPublicaCompartido, reportController.obtenerEstadisticas);
 router.get('/usuario/:usuarioId', autenticar, reportController.obtenerPorUsuario);
 router.post(
   '/:id/reclamar',
   autenticar,
+  limitadorReclamar(),
   validarIdRuta,
   parsearCuerpoReclamo,
   manejarErrorJsonInvalido,
@@ -39,9 +46,10 @@ router.get(
   '/:id/coincidencias',
   autenticarMixto,
   autorizarLecturaMixta,
+  limitadorCoincidencias(),
   validarIdRuta,
   reportController.obtenerCoincidencias,
 );
-router.get('/:id', reportController.obtenerPorId);
+router.get('/:id', limitadorLecturaPublicaCompartido, reportController.obtenerPorId);
 
 export = router;

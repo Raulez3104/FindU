@@ -481,11 +481,13 @@ describe('T6: lecturas HTTP con PostgreSQL real', () => {
     expect(reporte).toEqual({
       id, usuario_id: tipo === 'usuario' ? fila.usuario : null,
       administrador_id: tipo === 'admin' ? fila.admin : null, tipo_autor: tipo,
-      usuario_nombre: tipo === 'usuario' ? fila.marca : null,
       ...(consulta === 'perfil'
-        ? { usuario_correo: `${fila.marca}@example.invalid` }
+        ? {
+            usuario_nombre: tipo === 'usuario' ? fila.marca : null,
+            usuario_correo: `${fila.marca}@example.invalid`,
+            administrador_nombre: tipo === 'admin' ? fila.marca : null,
+          }
         : {}),
-      administrador_nombre: tipo === 'admin' ? fila.marca : null,
       titulo: 'Objeto', descripcion: 'Descripción',
       ...(consulta === 'perfil' ? { contacto: 'Contacto' } : {}),
       categoria_id: fila.categoria, categoria_nombre: fila.marca,

@@ -224,7 +224,7 @@ describe('proyecciones y coincidencias', () => {
     expect(await obtenerPorIdAdministrativo(1)).toHaveProperty('contacto', 'admin');
   });
 
-  test('consulta solo pendientes activas, ordenadas y con reporte_relacionado seguro', async () => {
+  test('consulta solo pendientes activas y proyecta reporte_relacionado sin PII', async () => {
     pool.query
       .mockResolvedValueOnce({ rows: [{ id: 1, usuario_id: 7 }] })
       .mockResolvedValueOnce({
@@ -239,5 +239,8 @@ describe('proyecciones y coincidencias', () => {
     const sql = pool.query.mock.calls[1][0] as string;
     expect(sql).toContain("c.estado = 'pendiente'");
     expect(sql).toContain('ORDER BY c.puntuacion_similitud DESC, c.id ASC');
+    expect(sql).not.toMatch(
+      /usuario_nombre|administrador_nombre|usuario_correo|contacto/,
+    );
   });
 });

@@ -4,6 +4,7 @@ import type { NextFunction, Request, Response } from 'express';
 import * as chatbotController from '../controllers/chatbotController';
 import { autenticar } from '../middleware/authMiddleware';
 import { parsearJsonRuta } from '../middleware/jsonRuta';
+import { limitadorChatbot } from '../config/rateLimit';
 
 const router = express.Router();
 
@@ -31,6 +32,7 @@ function manejarJsonInvalido(
 router.post(
   '/mensaje',
   autenticar,
+  limitadorChatbot(),
   parsearJsonRuta,
   manejarJsonInvalido,
   chatbotController.enviarMensaje,

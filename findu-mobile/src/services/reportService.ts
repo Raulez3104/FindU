@@ -7,8 +7,8 @@ export interface ReportePublico {
   usuario_id: number | null;
   administrador_id: number | null;
   tipo_autor: 'usuario' | 'admin';
-  usuario_nombre: string | null;
-  administrador_nombre: string | null;
+  usuario_nombre?: string | null;
+  administrador_nombre?: string | null;
   titulo: string;
   descripcion: string;
   categoria_id: number;
@@ -27,8 +27,8 @@ export interface ReportePublico {
 }
 
 export interface ReportePropio extends ReportePublico {
-  usuario_correo: string | null;
-  contacto: string;
+  usuario_correo?: string | null;
+  contacto?: string | null;
 }
 
 export type Reporte = ReportePropio;
