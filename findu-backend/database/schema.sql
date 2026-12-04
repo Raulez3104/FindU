@@ -477,6 +477,7 @@ CREATE TABLE public.notificaciones (
     mensaje text NOT NULL,
     tipo character varying(20) DEFAULT 'sistema'::character varying,
     reporte_relacionado_id integer,
+    coincidencia_id integer,
     leido boolean DEFAULT false,
     fecha_creacion timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT notificaciones_tipo_check CHECK (((tipo)::text = ANY ((ARRAY['coincidencia'::character varying, 'cambio_estado'::character varying, 'entrega'::character varying, 'sistema'::character varying, 'reclamo'::character varying, 'puntos'::character varying])::text[])))
@@ -649,6 +650,71 @@ ALTER SEQUENCE public.registro_administradores_id_seq OWNED BY public.registro_a
 
 
 --
+-- Name: procesos_donacion; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.procesos_donacion (
+    id integer NOT NULL,
+    administrador_id integer NOT NULL,
+    destinatario character varying(255) NOT NULL,
+    fecha_entrega date NOT NULL,
+    idempotencia_clave character varying(64) NOT NULL,
+    fecha_creacion timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+
+--
+-- Name: procesos_donacion_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.procesos_donacion_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: procesos_donacion_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.procesos_donacion_id_seq OWNED BY public.procesos_donacion.id;
+
+
+--
+-- Name: proceso_donacion_reportes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.proceso_donacion_reportes (
+    id integer NOT NULL,
+    proceso_id integer NOT NULL,
+    reporte_id integer NOT NULL
+);
+
+
+--
+-- Name: proceso_donacion_reportes_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.proceso_donacion_reportes_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: proceso_donacion_reportes_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.proceso_donacion_reportes_id_seq OWNED BY public.proceso_donacion_reportes.id;
+
+
+--
 -- Name: reporte_embeddings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -702,12 +768,17 @@ CREATE TABLE public.reportes (
     fecha_incidente date NOT NULL,
     tipo_reporte character varying(20) NOT NULL,
     estado character varying(20) NOT NULL,
-    activo boolean DEFAULT true,
+    activo boolean NOT NULL DEFAULT true,
+    visibilidad character varying(20) NOT NULL DEFAULT 'activo'::character varying,
+    visibilidad_previa_archivo character varying(20),
     fecha_creacion timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
     fecha_actualizacion timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT chk_admin_solo_encontrado CHECK (((administrador_id IS NULL) OR ((tipo_reporte)::text = 'encontrado'::text))),
     CONSTRAINT chk_autor_reporte CHECK ((num_nonnulls(usuario_id, administrador_id) = 1)),
     CONSTRAINT chk_coherencia_tipo_estado CHECK (((((tipo_reporte)::text = 'perdido'::text) AND ((estado)::text = ANY ((ARRAY['perdido'::character varying, 'devuelto'::character varying])::text[]))) OR (((tipo_reporte)::text = 'encontrado'::text) AND ((estado)::text = ANY ((ARRAY['encontrado'::character varying, 'en_servicios'::character varying, 'devuelto'::character varying, 'donado'::character varying])::text[]))))),
+    CONSTRAINT reportes_visibilidad_check CHECK (((visibilidad)::text = ANY ((ARRAY['activo'::character varying, 'archivado'::character varying, 'desactivado'::character varying])::text[]))),
+    CONSTRAINT chk_coherencia_activo_visibilidad CHECK ((((activo = true) AND ((visibilidad)::text = 'activo'::text)) OR ((activo = false) AND ((visibilidad)::text = ANY ((ARRAY['archivado'::character varying, 'desactivado'::character varying])::text[]))))),
+    CONSTRAINT reportes_visibilidad_previa_archivo_check CHECK (((visibilidad_previa_archivo IS NULL) OR (((visibilidad)::text = 'archivado'::text) AND ((visibilidad_previa_archivo)::text = ANY ((ARRAY['activo'::character varying, 'desactivado'::character varying])::text[]))))),
     CONSTRAINT chk_ubicacion_reporte CHECK ((((ubicacion_id IS NOT NULL) AND (ubicacion_otro IS NULL)) OR ((ubicacion_id IS NULL) AND (ubicacion_otro IS NOT NULL) AND (btrim((ubicacion_otro)::text) <> ''::text)))),
     CONSTRAINT reportes_estado_check CHECK (((estado)::text = ANY ((ARRAY['perdido'::character varying, 'encontrado'::character varying, 'en_servicios'::character varying, 'devuelto'::character varying, 'donado'::character varying])::text[]))),
     CONSTRAINT reportes_fecha_incidente_check CHECK ((fecha_incidente <= CURRENT_DATE)),
@@ -995,6 +1066,20 @@ ALTER TABLE ONLY public.puntos_otorgados ALTER COLUMN id SET DEFAULT nextval('pu
 
 
 --
+-- Name: procesos_donacion id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.procesos_donacion ALTER COLUMN id SET DEFAULT nextval('public.procesos_donacion_id_seq'::regclass);
+
+
+--
+-- Name: proceso_donacion_reportes id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.proceso_donacion_reportes ALTER COLUMN id SET DEFAULT nextval('public.proceso_donacion_reportes_id_seq'::regclass);
+
+
+--
 -- Name: reclamos id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -1168,6 +1253,38 @@ ALTER TABLE ONLY public.puntos_otorgados
 
 ALTER TABLE ONLY public.puntos_otorgados
     ADD CONSTRAINT puntos_otorgados_reporte_id_accion_key UNIQUE (reporte_id, accion);
+
+
+--
+-- Name: procesos_donacion procesos_donacion_idempotencia_clave_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.procesos_donacion
+    ADD CONSTRAINT procesos_donacion_idempotencia_clave_key UNIQUE (idempotencia_clave);
+
+
+--
+-- Name: procesos_donacion procesos_donacion_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.procesos_donacion
+    ADD CONSTRAINT procesos_donacion_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: proceso_donacion_reportes proceso_donacion_reportes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.proceso_donacion_reportes
+    ADD CONSTRAINT proceso_donacion_reportes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: proceso_donacion_reportes proceso_donacion_reportes_reporte_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.proceso_donacion_reportes
+    ADD CONSTRAINT proceso_donacion_reportes_reporte_id_key UNIQUE (reporte_id);
 
 
 --
@@ -1350,6 +1467,13 @@ CREATE INDEX idx_notificaciones_no_leidas ON public.notificaciones USING btree (
 --
 
 CREATE INDEX idx_notificaciones_usuario ON public.notificaciones USING btree (usuario_id);
+
+
+--
+-- Name: ux_notificaciones_usuario_coincidencia_tipo; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ux_notificaciones_usuario_coincidencia_tipo ON public.notificaciones USING btree (usuario_id, coincidencia_id, tipo) WHERE (((tipo)::text = 'coincidencia'::text) AND (coincidencia_id IS NOT NULL));
 
 
 --
@@ -1712,6 +1836,14 @@ ALTER TABLE ONLY public.notificaciones
 
 
 --
+-- Name: notificaciones notificaciones_coincidencia_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.notificaciones
+    ADD CONSTRAINT notificaciones_coincidencia_id_fkey FOREIGN KEY (coincidencia_id) REFERENCES public.coincidencias(id) ON DELETE SET NULL;
+
+
+--
 -- Name: notificaciones notificaciones_usuario_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1741,6 +1873,30 @@ ALTER TABLE ONLY public.puntos_otorgados
 
 ALTER TABLE ONLY public.puntos_otorgados
     ADD CONSTRAINT puntos_otorgados_usuario_id_fkey FOREIGN KEY (usuario_id) REFERENCES public.usuarios(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: procesos_donacion procesos_donacion_administrador_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.procesos_donacion
+    ADD CONSTRAINT procesos_donacion_administrador_id_fkey FOREIGN KEY (administrador_id) REFERENCES public.administradores(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: proceso_donacion_reportes proceso_donacion_reportes_proceso_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.proceso_donacion_reportes
+    ADD CONSTRAINT proceso_donacion_reportes_proceso_id_fkey FOREIGN KEY (proceso_id) REFERENCES public.procesos_donacion(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: proceso_donacion_reportes proceso_donacion_reportes_reporte_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.proceso_donacion_reportes
+    ADD CONSTRAINT proceso_donacion_reportes_reporte_id_fkey FOREIGN KEY (reporte_id) REFERENCES public.reportes(id) ON DELETE RESTRICT;
 
 
 --
@@ -1800,8 +1956,75 @@ ALTER TABLE ONLY public.usuario_insignias
 
 
 --
+-- Datos de catálogo: categorias
+--
+
+INSERT INTO public.categorias (id, nombre, descripcion, icono, activo) VALUES
+    (1, 'Mochila', 'Mochilas, morrales, bolsos', 'backpack', TRUE),
+    (2, 'Electrónica', 'Laptops, celulares, audífonos, cargadores', 'laptop', TRUE),
+    (3, 'Documentos', 'Cédulas, carnets, títulos, papeles', 'document', TRUE),
+    (4, 'Llaves', 'Llaves de casas, armarios, vehículos', 'key', TRUE),
+    (5, 'Ropa', 'Chaquetas, gorras, uniformes', 'shirt', TRUE),
+    (6, 'Útiles', 'Cuadernos, lápices, calculadoras', 'pencil', TRUE),
+    (7, 'Otros', 'Objetos que no encajan en otras categorías', 'box', TRUE);
+
+
+--
+-- Datos de catálogo: ubicaciones
+--
+
+INSERT INTO public.ubicaciones (id, campus, nombre, piso, descripcion, activo) VALUES
+    (1, 'principal', 'Biblioteca', 1, 'Zona de estudio y préstamo de libros', TRUE),
+    (2, 'principal', 'Cafetería', 0, 'Área de alimentación', TRUE),
+    (3, 'principal', 'Laboratorio', 2, 'Laboratorio de computación', TRUE),
+    (4, 'principal', 'Anfiteatro', 0, 'Salón de eventos y conferencias', TRUE),
+    (5, 'principal', 'Aula 101', 1, 'Aula de clases', TRUE),
+    (6, 'principal', 'Aula 102', 1, 'Aula de clases', TRUE),
+    (7, 'principal', 'Aula 103', 1, 'Aula de clases', TRUE),
+    (8, 'principal', 'Aula 104', 1, 'Aula de clases', TRUE),
+    (9, 'principal', 'Aula 105', 1, 'Aula de clases', TRUE),
+    (10, 'principal', 'Aula 106', 1, 'Aula de clases', TRUE),
+    (11, 'principal', 'Aula 107', 1, 'Aula de clases', TRUE),
+    (12, 'principal', 'Aula 108', 1, 'Aula de clases', TRUE),
+    (13, 'principal', 'Aula 109', 1, 'Aula de clases', TRUE),
+    (14, 'principal', 'Aula 110', 1, 'Aula de clases', TRUE),
+    (15, 'principal', 'Aula 111', 1, 'Aula de clases', TRUE),
+    (16, 'principal', 'Aula 112', 1, 'Aula de clases', TRUE),
+    (17, 'principal', 'Aula 201', 2, 'Aula de clases', TRUE),
+    (18, 'principal', 'Aula 202', 2, 'Aula de clases', TRUE),
+    (19, 'principal', 'Aula 203', 2, 'Aula de clases', TRUE),
+    (20, 'principal', 'Aula 204', 2, 'Aula de clases', TRUE),
+    (21, 'principal', 'Aula 205', 2, 'Aula de clases', TRUE),
+    (22, 'principal', 'Aula 206', 2, 'Aula de clases', TRUE),
+    (23, 'principal', 'Aula 207', 2, 'Aula de clases', TRUE),
+    (24, 'principal', 'Aula 208', 2, 'Aula de clases', TRUE),
+    (25, 'principal', 'Aula 209', 2, 'Aula de clases', TRUE),
+    (26, 'principal', 'Aula 210', 2, 'Aula de clases', TRUE),
+    (27, 'principal', 'Aula 211', 2, 'Aula de clases', TRUE),
+    (28, 'principal', 'Aula 301', 3, 'Aula de clases', TRUE),
+    (29, 'principal', 'Aula 302', 3, 'Aula de clases', TRUE),
+    (30, 'principal', 'Aula 303', 3, 'Aula de clases', TRUE),
+    (31, 'principal', 'Aula 304', 3, 'Aula de clases', TRUE),
+    (32, 'principal', 'Aula 305', 3, 'Aula de clases', TRUE),
+    (33, 'principal', 'Aula 306', 3, 'Aula de clases', TRUE),
+    (34, 'principal', 'Aula 307', 3, 'Aula de clases', TRUE),
+    (35, 'principal', 'Aula 308', 3, 'Aula de clases', TRUE),
+    (36, 'principal', 'Aula 309', 3, 'Aula de clases', TRUE),
+    (37, 'principal', 'Aula 310', 3, 'Aula de clases', TRUE),
+    (38, 'principal', 'Aula 401', 4, 'Aula de clases', TRUE),
+    (39, 'principal', 'Aula 403', 4, 'Aula de clases', TRUE),
+    (40, 'principal', 'Aula 404', 4, 'Aula de clases', TRUE),
+    (41, 'principal', 'Aula 406', 4, 'Aula de clases', TRUE),
+    (42, 'principal', 'Aula 407', 4, 'Aula de clases', TRUE),
+    (43, 'principal', 'Aula 411', 4, 'Aula de clases', TRUE);
+
+
+SELECT pg_catalog.setval('public.categorias_id_seq', 7, TRUE);
+SELECT pg_catalog.setval('public.ubicaciones_id_seq', 43, TRUE);
+
+
+--
 -- PostgreSQL database dump complete
 --
 
 \unrestrict 0CAkEbBwrAV3twlccOVY6Qzc64tPVP52BLmog6jIm98VzVEEGbXvmgQeDG6VlH4
-
