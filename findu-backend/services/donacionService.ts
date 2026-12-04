@@ -216,8 +216,15 @@ export async function crearProcesoDonacion(
         FOR UPDATE`,
       [payload.reporte_ids],
     );
-    if (reportesResultado.rows.length !== payload.reporte_ids.length) {
-      throw errorConEstado('Uno o más reportes no existen', 404);
+    const idsEncontrados = new Set(
+      reportesResultado.rows.map((fila) => Number(fila.id)),
+    );
+    const idsInexistentes = payload.reporte_ids.filter((id) => !idsEncontrados.has(id));
+    if (idsInexistentes.length > 0) {
+      throw errorConEstado(
+        `Reportes no encontrados: ${idsInexistentes.map((id) => `#${id}`).join(', ')}`,
+        404,
+      );
     }
 
     const reclamosResultado = await client.query(
@@ -238,21 +245,27 @@ export async function crearProcesoDonacion(
       [payload.reporte_ids],
     );
 
-    const elegibles = reportesResultado.rows.every(
-      (fila) =>
-        fila.tipo_reporte === 'encontrado' &&
-        fila.estado === 'en_servicios' &&
-        fila.activo === true &&
-        fila.visibilidad === 'activo' &&
-        fila.reclamo_aprobado !== true &&
-        reclamosResultado.rows.every(
-          (reclamo) =>
-            Number(reclamo.reporte_id) !== Number(fila.id) ||
-            reclamo.estado !== 'aprobado',
-        ),
-    );
-    if (!elegibles) {
-      throw errorConEstado('Uno o más reportes ya no son elegibles', 409);
+    const idsNoElegibles = reportesResultado.rows
+      .filter(
+        (fila) =>
+          fila.tipo_reporte !== 'encontrado' ||
+          fila.estado !== 'en_servicios' ||
+          fila.activo !== true ||
+          fila.visibilidad !== 'activo' ||
+          fila.reclamo_aprobado === true ||
+          reclamosResultado.rows.some(
+            (reclamo) =>
+              Number(reclamo.reporte_id) === Number(fila.id) &&
+              reclamo.estado === 'aprobado',
+          ),
+      )
+      .map((fila) => Number(fila.id))
+      .sort((a, b) => a - b);
+    if (idsNoElegibles.length > 0) {
+      throw errorConEstado(
+        `Reportes no elegibles: ${idsNoElegibles.map((id) => `#${id}`).join(', ')}`,
+        409,
+      );
     }
 
     const procesoResultado = await client.query(

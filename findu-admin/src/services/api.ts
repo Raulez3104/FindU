@@ -2,11 +2,13 @@ import type { ErrorRespuestaApi } from '../types/api';
 
 export class ErrorApi extends Error {
   readonly status: number;
+  readonly detalles?: readonly number[];
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, detalles?: readonly number[]) {
     super(message);
     this.name = 'ErrorApi';
     this.status = status;
+    this.detalles = detalles;
   }
 
   get esNoAutenticado(): boolean {
@@ -121,7 +123,15 @@ export async function peticionHttp<T>(
     } catch {
       // Si la respuesta no es JSON, conservar el mensaje basado en status
     }
-    throw new ErrorApi(respuesta.status, mensajeError);
+    const detalles = Array.from(
+      mensajeError.matchAll(/#(\d+)/g),
+      (coincidencia) => Number(coincidencia[1]),
+    );
+    throw new ErrorApi(
+      respuesta.status,
+      mensajeError,
+      detalles.length > 0 ? detalles : undefined,
+    );
   }
 
   try {

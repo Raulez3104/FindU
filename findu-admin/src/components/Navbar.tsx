@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   Home,
   HandHeart,
+  BarChart3,
   LogOut,
   Menu,
   Package,
@@ -34,6 +35,7 @@ type OrigenMenuSesion = 'escritorio' | 'compacto' | null;
 const destinos: DestinoNavegacion[] = [
   { id: 'dashboard', icono: <Home size={18} />, texto: 'Inicio', ruta: '/dashboard' },
   { id: 'reportes', icono: <Package size={18} />, texto: 'Reportes', ruta: '/reportes' },
+  { id: 'informes', icono: <BarChart3 size={18} />, texto: 'Informes', ruta: '/informes' },
   {
     id: 'reclamos',
     icono: <ClipboardCheck size={18} />,

@@ -6,6 +6,7 @@ import ObjectsView from './components/ObjectsView';
 import ReclamosView from './components/ReclamosView';
 import DetalleReporteView from './components/DetalleReporteView';
 import DonacionesView from './components/DonacionesView';
+import InformesView from './components/InformesView';
 import AplicacionLayout from './components/AplicacionLayout';
 import type { Administrador, SesionAdministrativa } from './types/api';
 import {
@@ -94,6 +95,16 @@ const AppRoutes: React.FC = () => {
           <Route path="reportes" element={<ObjectsView />} />
           <Route path="reportes/:id" element={<DetalleReporteView />} />
           <Route path="reclamos" element={<ReclamosView admin={adminParaVistas!} />} />
+          <Route
+            path="informes"
+            element={
+              sesion && adminParaVistas ? (
+                <InformesView token={sesion.token} />
+              ) : (
+                <Navigate to="/login" replace />
+              )
+            }
+          />
           <Route
             path="donaciones"
             element={

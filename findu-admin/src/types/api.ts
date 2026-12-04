@@ -85,6 +85,25 @@ export interface EstadisticasReportes {
   readonly seriesUbicaciones: readonly SerieUbicacion[];
 }
 
+export type TipoPeriodoInforme = 'semana' | 'mes' | 'anio';
+
+export interface PeriodoInforme {
+  readonly tipo: TipoPeriodoInforme;
+  readonly fechaReferencia: string;
+  readonly fechaInicio: string;
+  readonly fechaFin: string;
+  readonly limiteExclusivo: string;
+  readonly zonaHoraria: 'America/La_Paz';
+}
+
+export interface InformePeriodo {
+  readonly periodo: PeriodoInforme;
+  readonly totales: { readonly total: number; readonly activos: number; readonly inactivos: number };
+  readonly porEstado: EstadisticasPorEstado;
+  readonly seriesFechas: readonly SerieFecha[];
+  readonly seriesUbicaciones: readonly SerieUbicacion[];
+}
+
 export interface ErrorRespuestaApi {
   readonly message: string;
 }

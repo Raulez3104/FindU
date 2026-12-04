@@ -5,7 +5,15 @@ import * as reportService from '../services/reportService';
 import * as userService from '../services/userService';
 import * as servicioOperaciones from '../services/servicioOperacionesReportes';
 import * as donacionService from '../services/donacionService';
-import { generarPdfDonaciones } from '../services/donacionPdfService';
+import {
+  generarPdfProcesoDonacion,
+  generarPdfTodosProcesosDonacion,
+} from '../services/donacionPdfService';
+import * as informesService from '../services/informesService';
+import {
+  generarExcelInformePeriodo,
+  generarPdfInformePeriodo,
+} from '../services/informesExportService';
 
 async function login(req: Request, res: Response, next: NextFunction) {
   const { correo, contrasena } = (req.body || {}) as {
@@ -59,6 +67,64 @@ async function obtenerEstadisticas(
   try {
     const estadisticas = await reportService.obtenerEstadisticas();
     return res.status(200).json(estadisticas);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+function parametrosInforme(req: Request) {
+  return informesService.validarParametrosInforme(req.query.tipo, req.query.fecha);
+}
+
+async function obtenerInformePeriodo(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    return res.status(200).json(await informesService.obtenerInformePeriodo(parametrosInforme(req)));
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function exportarInformePeriodoPdf(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const parametros = parametrosInforme(req);
+    const informe = await informesService.obtenerInformePeriodo(parametros);
+    const archivo = await generarPdfInformePeriodo(informe);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="informe-${parametros.tipo}-${parametros.fecha}.pdf"`,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.status(200).send(archivo);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function exportarInformePeriodoExcel(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const parametros = parametrosInforme(req);
+    const informe = await informesService.obtenerInformePeriodo(parametros);
+    const archivo = await generarExcelInformePeriodo(informe);
+    res.set({
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="informe-${parametros.tipo}-${parametros.fecha}.xlsx"`,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.status(200).send(archivo);
   } catch (error) {
     return next(error);
   }
@@ -419,18 +485,34 @@ async function exportarDonacionesPdf(
   next: NextFunction,
 ) {
   try {
-    if (
-      Object.keys(req.query).some((clave) => !['desde', 'hasta'].includes(clave)) ||
-      typeof req.query.desde !== 'string' ||
-      typeof req.query.hasta !== 'string'
-    ) {
+    if (Object.keys(req.query).length > 0) {
       throw Object.assign(new Error('Periodo de donación inválido'), { status: 400 });
     }
-    const pdf = await generarPdfDonaciones(req.query.desde, req.query.hasta);
+    const pdf = await generarPdfTodosProcesosDonacion();
     res.status(200);
     res.set({
       'Content-Type': 'application/pdf',
-      'Content-Disposition': 'attachment; filename="donaciones-periodo.pdf"',
+      'Content-Disposition': 'attachment; filename="donaciones-todos-los-procesos.pdf"',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.send(pdf);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function exportarProcesoDonacionPdf(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const pdf = await generarPdfProcesoDonacion(Number(req.params.id));
+    res.status(200);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="donacion-proceso-${Number(req.params.id)}.pdf"`,
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
     });
@@ -453,6 +535,9 @@ export {
   obtenerCandidatosDevolucion,
   sugerirReceptores,
   obtenerEstadisticas,
+  obtenerInformePeriodo,
+  exportarInformePeriodoPdf,
+  exportarInformePeriodoExcel,
   obtenerReportePorId,
   obtenerReportes,
   obtenerTrazaReporte,
@@ -461,6 +546,7 @@ export {
   obtenerDetalleProcesoDonacion,
   crearProcesoDonacion,
   exportarDonacionesPdf,
+  exportarProcesoDonacionPdf,
   reactivarReporte,
   recepcionarReporte,
 };

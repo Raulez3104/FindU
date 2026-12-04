@@ -51,13 +51,9 @@ export function crearProcesoDonacion(
   return clienteHttp.post('/administradores/donaciones', payload, token);
 }
 
-export async function descargarDonacionesPdf(
-  token: string,
-  desde: string,
-  hasta: string,
-): Promise<Blob> {
+async function descargarPdf(token: string, ruta: string): Promise<Blob> {
   const respuesta = await fetch(
-    `${obtenerBaseUrl()}/administradores/donaciones/pdf?desde=${encodeURIComponent(desde)}&hasta=${encodeURIComponent(hasta)}`,
+    `${obtenerBaseUrl()}${ruta}`,
     {
       headers: {
         Accept: 'application/pdf',
@@ -72,4 +68,12 @@ export async function descargarDonacionesPdf(
     throw new ErrorApi(respuesta.status, 'No fue posible exportar las donaciones');
   }
   return respuesta.blob();
+}
+
+export function descargarTodosProcesosDonacionPdf(token: string): Promise<Blob> {
+  return descargarPdf(token, '/administradores/donaciones/pdf');
+}
+
+export function descargarProcesoDonacionPdf(token: string, id: number): Promise<Blob> {
+  return descargarPdf(token, `/administradores/donaciones/${id}/pdf`);
 }

@@ -144,6 +144,24 @@ router.get(
   adminController.obtenerEstadisticas,
 );
 router.get(
+  '/reportes/informes',
+  autenticarAdministrador,
+  autorizarLecturaAdministrativa,
+  adminController.obtenerInformePeriodo,
+);
+router.get(
+  '/reportes/informes/pdf',
+  autenticarAdministrador,
+  autorizarLecturaAdministrativa,
+  adminController.exportarInformePeriodoPdf,
+);
+router.get(
+  '/reportes/informes/excel',
+  autenticarAdministrador,
+  autorizarLecturaAdministrativa,
+  adminController.exportarInformePeriodoExcel,
+);
+router.get(
   '/reportes/:id/historial',
   autenticarAdministrador,
   autorizarLecturaAdministrativa,
@@ -183,6 +201,13 @@ router.get(
   autenticarAdministrador,
   autorizarDonacionReporte,
   adminController.exportarDonacionesPdf,
+);
+router.get(
+  '/donaciones/:id/pdf',
+  autenticarAdministrador,
+  autorizarDonacionReporte,
+  validarIdRuta,
+  adminController.exportarProcesoDonacionPdf,
 );
 router.get(
   '/donaciones/elegibles',

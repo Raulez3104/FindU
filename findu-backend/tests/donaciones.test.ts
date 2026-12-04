@@ -34,7 +34,11 @@ import {
   normalizarPayloadDonacion,
   validarPeriodoDonacion,
 } from '../services/donacionService';
-import { generarPdfDonaciones } from '../services/donacionPdfService';
+import {
+  generarPdfProcesoDonacion,
+  generarPdfTodosProcesosDonacion,
+} from '../services/donacionPdfService';
+import { calcularGeometriaFila } from '../services/donacionPdfLayout';
 
 const poolMock = pool as unknown as {
   connect: jest.Mock;
@@ -85,6 +89,7 @@ describe('donaciones por proceso', () => {
       query: jest
         .fn()
         .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [] })
         .mockResolvedValueOnce({
           rows: [
             {
@@ -111,18 +116,17 @@ describe('donaciones por proceso', () => {
     };
     poolMock.connect.mockResolvedValue(client);
 
-    await expect(
-      crearProcesoDonacion(
-        { id: 7 },
-        {
-          destinatario: 'Fundación Verde',
-          fecha_entrega: '2026-12-04',
-          reporte_ids: [9, 3],
-          idempotencia_clave: 'clave-016',
-        },
-      ),
-    ).rejects.toMatchObject({ status: 409 });
-
+    const fallo = await crearProcesoDonacion(
+      { id: 7 },
+      {
+        destinatario: 'Fundación Verde',
+        fecha_entrega: '2026-12-04',
+        reporte_ids: [9, 3],
+        idempotencia_clave: 'clave-016',
+      },
+    ).catch((error: unknown) => error as { status?: number; message?: string });
+    expect(fallo).toMatchObject({ status: 409 });
+    expect((fallo as { message: string }).message).toContain('#9');
     expect(client.query).toHaveBeenCalledWith('BEGIN');
     expect(client.query).toHaveBeenLastCalledWith('ROLLBACK');
     expect(client.release).toHaveBeenCalled();
@@ -133,22 +137,35 @@ describe('donaciones por proceso', () => {
     ).toBe(false);
   });
 
-  test.each([
-    [undefined, '2026-12-04'],
-    ['2026-02-30', '2026-12-04'],
-    ['2026-12-05', '2026-12-04'],
-  ])('PDF rechaza periodo inválido %s/%s', async (desde, hasta) => {
-    await expect(generarPdfDonaciones(desde, hasta)).rejects.toMatchObject({
-      status: 400,
-    });
-    expect(poolMock.query).not.toHaveBeenCalled();
-  });
-
-  test('PDF vacío devuelve documento válido sin campos administrativos adicionales', async () => {
+  test('PDF general vacío no recibe filtros y devuelve documento válido', async () => {
     poolMock.query.mockResolvedValue({ rows: [] });
-    const pdf = await generarPdfDonaciones('2026-12-01', '2026-12-31');
+    const pdf = await generarPdfTodosProcesosDonacion();
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
     expect(pdf.toString('latin1')).not.toContain('DNI');
     expect(poolMock.query).toHaveBeenCalledTimes(1);
+    expect(String(poolMock.query.mock.calls[0][0])).not.toContain('WHERE p.fecha_entrega');
+  });
+
+  test('PDF individual inexistente informa 404', async () => {
+    poolMock.query.mockResolvedValue({ rows: [] });
+    await expect(generarPdfProcesoDonacion(987654321)).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
+  test('calcula una geometría de fila alineada y sin solapamiento', () => {
+    const geometria = calcularGeometriaFila(
+      [
+        { texto: '#1', ancho: 42 },
+        { texto: 'Título largo que ocupa dos líneas', ancho: 150 },
+        { texto: 'Categoría', ancho: 82 },
+      ],
+      300,
+      (texto, ancho) => (texto.length > 15 ? 36 : Math.min(24, ancho)),
+    );
+
+    expect(new Set(geometria.celdas.map((celda) => celda.y)).size).toBe(1);
+    expect(geometria.alto).toBeGreaterThanOrEqual(48);
+    expect(geometria.siguienteY).toBe(300 + geometria.alto);
   });
 });
