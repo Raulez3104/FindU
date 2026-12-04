@@ -11,6 +11,7 @@ import {
   limitadorLoginCorreo,
   limitadorLoginIp,
   limitadorReclamar,
+  limitadorSugerenciaReceptores,
   claveIp,
 } from '../config/rateLimit';
 
@@ -212,6 +213,39 @@ describe('Spec 013: límites focales sin BD ni servicios externos', () => {
         await request(app).post('/').send({}).expect(200);
       }
       await request(app).post('/').send({}).expect(429);
+    }
+  });
+
+  it('separa sugerencias por administrador, devuelve Retry-After y expira la ventana', async () => {
+    jest.useFakeTimers();
+    try {
+      const limitador = limitadorSugerenciaReceptores(false);
+      const app = express();
+      app.use((req, _res, next) => {
+        const id = Number(req.header('x-administrador-id'));
+        req.administrador = {
+          id,
+          nombre: `Admin ${id}`,
+          correo: `admin-${id}@example.invalid`,
+          rol: 'admin',
+        };
+        next();
+      });
+      app.get('/sugerencias', limitador, (_req, res) => res.status(200).json({ ok: true }));
+
+      for (let intento = 0; intento < 60; intento += 1) {
+        await request(app).get('/sugerencias').set('x-administrador-id', '101').expect(200);
+      }
+      const bloqueada = await request(app)
+        .get('/sugerencias')
+        .set('x-administrador-id', '101')
+        .expect(429);
+      expect(bloqueada.headers['retry-after']).toBeDefined();
+      await request(app).get('/sugerencias').set('x-administrador-id', '102').expect(200);
+      jest.advanceTimersByTime(60 * 1000);
+      await request(app).get('/sugerencias').set('x-administrador-id', '101').expect(200);
+    } finally {
+      jest.useRealTimers();
     }
   });
 });

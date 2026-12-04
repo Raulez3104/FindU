@@ -18,6 +18,8 @@ function cargarRutas() {
     obtenerPorUsuario: jest.fn((_req, res) => res.sendStatus(200)),
     obtenerPorId: jest.fn((_req, res) => res.sendStatus(200)),
     obtenerCoincidencias: jest.fn((_req, res) => res.sendStatus(200)),
+    desactivar: jest.fn((_req, res) => res.sendStatus(200)),
+    reactivar: jest.fn((_req, res) => res.sendStatus(200)),
   }));
   jest.doMock('../controllers/reclamoController', () => ({
     crear: jest.fn((_req, res) => res.sendStatus(201)),
@@ -54,6 +56,7 @@ function cargarRutas() {
     reportRoutes: require('../routes/reportRoutes'),
     catalogRoutes: require('../routes/catalogRoutes'),
     uploadMiddleware,
+    reportController: require('../controllers/reportController'),
   };
 }
 
@@ -123,5 +126,54 @@ describe('Spec 013: montaje de límites en rutas', () => {
       .get('/reportes/1/coincidencias')
       .set('Authorization', 'Bearer test')
       .expect(429);
+  });
+
+  it('monta desactivación y reactivación con sus controladores y límite compartido 10/h', async () => {
+    const { reportRoutes, reportController } = cargarRutas();
+    const app = express();
+    app.use('/reportes', reportRoutes);
+
+    await request(app).post('/reportes/1/desactivacion').expect(401);
+
+    for (let intento = 0; intento < 10; intento += 1) {
+      await request(app)
+        .post('/reportes/1/desactivacion')
+        .set('Authorization', 'Bearer test')
+        .send({})
+        .expect(200);
+    }
+    await request(app)
+      .post('/reportes/1/desactivacion')
+      .set('Authorization', 'Bearer test')
+      .send({})
+      .expect(429);
+
+    expect(reportController.desactivar).toHaveBeenCalledTimes(10);
+    expect(reportController.reactivar).not.toHaveBeenCalled();
+    expect(reportController.obtenerPorId).not.toHaveBeenCalled();
+  });
+
+  it('falla al importar si falta el limitador requerido', () => {
+    jest.resetModules();
+    jest.doMock('../config/rateLimit', () => ({
+      limitadorCoincidencias: jest.fn(() => jest.fn()),
+      limitadorCrearReporte: jest.fn(() => jest.fn()),
+      limitadorLecturaPublicaCompartido: jest.fn(),
+      limitadorReclamar: jest.fn(() => jest.fn()),
+    }));
+    jest.doMock('../controllers/reportController', () => ({
+      crear: jest.fn(),
+      obtenerTodos: jest.fn(),
+      obtenerEstadisticas: jest.fn(),
+      obtenerPorUsuario: jest.fn(),
+      obtenerPorId: jest.fn(),
+      obtenerCoincidencias: jest.fn(),
+      desactivar: jest.fn(),
+      reactivar: jest.fn(),
+    }));
+
+    expect(() => require('../routes/reportRoutes')).toThrow(
+      /argument handler must be a function/,
+    );
   });
 });

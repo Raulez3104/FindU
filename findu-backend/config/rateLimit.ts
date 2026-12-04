@@ -22,7 +22,14 @@ type AjustesDobles = {
 };
 
 function handlerLimite(_req: Request, res: Response) {
-  res.status(429).setHeader('Retry-After', '900').json({ message: MENSAJE_LIMITE });
+  const resetTime = (_req as Request & {
+    rateLimit?: { resetTime?: Date };
+  }).rateLimit?.resetTime;
+  const restante = resetTime
+    ? Math.max(1, Math.ceil((resetTime.getTime() - Date.now()) / 1000))
+    : 3600;
+  res.status(429).setHeader('Retry-After', String(restante))
+    .json({ message: MENSAJE_LIMITE });
 }
 
 function crearLimitador(
@@ -61,6 +68,31 @@ function claveUsuario(req: Request) {
   if (actor) return `${actor.ambito}:${actor.id}`;
   if (req.usuario) return `estudiante:${req.usuario.id}`;
   return 'usuario-no-autenticado';
+}
+
+function claveAdministrador(req: Request) {
+  const administradorId = req.administrador?.id;
+  if (
+    typeof administradorId !== 'number' ||
+    !Number.isSafeInteger(administradorId) ||
+    administradorId <= 0
+  ) {
+    return 'administrador-sin-identidad';
+  }
+  return `administrador:${administradorId}`;
+}
+
+function limitadorSugerenciaReceptores(
+  omitirEnTest = false,
+  ajustes: AjustesLimitador = {},
+) {
+  return crearLimitador({
+    limit: 60,
+    windowMs: 60 * 1000,
+    ...ajustes,
+    omitirEnTest,
+    keyGenerator: claveAdministrador,
+  });
 }
 
 function limitadorLoginCorreo(
@@ -186,7 +218,20 @@ function limitadorCoincidencias(
   });
 }
 
+function crearLimitadorVisibilidadEstudiante(
+  omitirEnTest = process.env.NODE_ENV === 'test',
+) {
+  return crearLimitador({
+    limit: 10,
+    windowMs: 60 * 60 * 1000,
+    omitirEnTest,
+    keyGenerator: claveUsuario,
+  });
+}
+
 const limitadorLecturaPublicaCompartido = limitadorLecturaPublica();
+const limitadorVisibilidadEstudianteCompartido =
+  crearLimitadorVisibilidadEstudiante();
 
 function combinarLimitadores(
   primero: RateLimitRequestHandler,
@@ -214,4 +259,8 @@ export {
   limitadorCoincidencias,
   claveCorreo,
   claveIp,
+  claveAdministrador,
+  limitadorSugerenciaReceptores,
+  limitadorVisibilidadEstudianteCompartido,
+  crearLimitadorVisibilidadEstudiante,
 };
