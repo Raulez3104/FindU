@@ -15,7 +15,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { obtenerPerfil, type UsuarioPerfil } from '../services/userService';
-import { obtenerReportesUsuario, type ReportePropio } from '../services/reportService';
+import {
+  desactivarReporte,
+  obtenerReportesUsuario,
+  reactivarReporte,
+  esEstadoOperativoElegible,
+  type ReportePropio,
+} from '../services/reportService';
 import { formatearFechaHoraVisible } from '../utils/calendar';
 
 const ProfileScreen = ({ navigation }: any) => {
@@ -27,6 +33,7 @@ const ProfileScreen = ({ navigation }: any) => {
   const [error, setError] = useState<string | null>(null);
   const [logoutLoading, setLogoutLoading] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [visibilidadEnviando, setVisibilidadEnviando] = useState<number | null>(null);
 
   const cargarPerfilYReportes = useCallback(
     async (esRefresco = false) => {
@@ -100,6 +107,34 @@ const ProfileScreen = ({ navigation }: any) => {
         },
       ],
       { cancelable: true }
+    );
+  };
+
+  const cambiarVisibilidad = (reporte: ReportePropio) => {
+    if (!esEstadoOperativoElegible(reporte.estado) || visibilidadEnviando !== null) {
+      return;
+    }
+    const reactivar = reporte.visibilidad === 'desactivado';
+    Alert.alert(
+      reactivar ? 'Reactivar reporte' : 'Desactivar reporte',
+      reactivar
+        ? 'Volverá a estar visible para la comunidad.'
+        : 'Dejará de estar visible públicamente.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: reactivar ? 'Reactivar' : 'Desactivar',
+          style: reactivar ? 'default' : 'destructive',
+          onPress: () => {
+            setVisibilidadEnviando(reporte.id);
+            const operacion = reactivar ? reactivarReporte : desactivarReporte;
+            void operacion(reporte.id)
+              .then(() => cargarPerfilYReportes(true))
+              .catch(() => setError('No se pudo cambiar la visibilidad del reporte.'))
+              .finally(() => setVisibilidadEnviando(null));
+          },
+        },
+      ]
     );
   };
 
@@ -271,9 +306,28 @@ const ProfileScreen = ({ navigation }: any) => {
                         className={`text-xs font-semibold ${
                           reporte.activo ? 'text-green-700' : 'text-gray-500'
                         }`}>
-                        {reporte.activo ? 'Activo' : 'Archivado'}
+                        {reporte.visibilidad === 'desactivado'
+                          ? 'Desactivado'
+                          : reporte.visibilidad === 'archivado' || !reporte.activo
+                            ? 'Archivado'
+                            : 'Activo'}
                       </Text>
                     </View>
+                    {reporte.visibilidad !== 'archivado' &&
+                    esEstadoOperativoElegible(reporte.estado) ? (
+                      <TouchableOpacity
+                        onPress={() => cambiarVisibilidad(reporte)}
+                        disabled={visibilidadEnviando === reporte.id}
+                        className="mt-2 rounded-full border border-[#fb8500] px-3 py-1">
+                        {visibilidadEnviando === reporte.id ? (
+                          <ActivityIndicator size="small" color="#fb8500" />
+                        ) : (
+                          <Text className="text-xs font-semibold text-[#fb8500]">
+                            {reporte.visibilidad === 'desactivado' ? 'Reactivar' : 'Desactivar'}
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
 
                   <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />

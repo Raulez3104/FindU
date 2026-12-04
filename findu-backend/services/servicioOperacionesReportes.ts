@@ -24,6 +24,130 @@ import type {
   VerificacionDevolucionA10,
 } from '../types/modelos';
 
+interface DatosDevolucionIntegrada {
+  readonly nombre_receptor: string;
+  readonly referencia_comprobante: string;
+  readonly observacion?: string;
+  readonly usuario_id?: number;
+  readonly reclamo_id?: number | null;
+  readonly reporte_perdido_id?: number | null;
+  readonly sin_contraparte?: true | null;
+  readonly motivo_sin_contraparte?: string | null;
+}
+
+function escaparIlikeLiteral(valor: string) {
+  return valor.replace(/[\\%_]/g, '\\$&');
+}
+
+type IdentidadDevolucion = {
+  readonly nombre_receptor: string;
+  readonly referencia_comprobante: string;
+  readonly observacion: string | null;
+  readonly usuario_id: number | null;
+  readonly reclamo_id: number | null;
+  readonly reporte_perdido_id: number | null;
+  readonly sin_contraparte: boolean;
+  readonly motivo_sin_contraparte: string | null;
+};
+
+function normalizarIdentidadDevolucion(
+  datos: Record<string, unknown>,
+): IdentidadDevolucion {
+  const reportePerdidoId = typeof datos.reporte_perdido_id === 'number'
+    ? datos.reporte_perdido_id
+    : null;
+  return {
+    nombre_receptor: String(datos.nombre_receptor ?? '').trim(),
+    referencia_comprobante: String(datos.referencia_comprobante ?? '').trim(),
+    observacion: typeof datos.observacion === 'string' && datos.observacion.trim()
+      ? datos.observacion.trim()
+      : null,
+    usuario_id: typeof datos.usuario_id === 'number' ? datos.usuario_id : null,
+    reclamo_id: typeof datos.reclamo_id === 'number' ? datos.reclamo_id : null,
+    reporte_perdido_id: reportePerdidoId,
+    sin_contraparte: reportePerdidoId === null,
+    motivo_sin_contraparte:
+      reportePerdidoId === null && typeof datos.motivo_sin_contraparte === 'string'
+        ? datos.motivo_sin_contraparte.trim() || null
+        : null,
+  };
+}
+
+function mismaIdentidadDevolucion(
+  izquierda: IdentidadDevolucion,
+  derecha: IdentidadDevolucion,
+): boolean {
+  return izquierda.nombre_receptor === derecha.nombre_receptor &&
+    izquierda.referencia_comprobante === derecha.referencia_comprobante &&
+    izquierda.observacion === derecha.observacion &&
+    izquierda.usuario_id === derecha.usuario_id &&
+    izquierda.reclamo_id === derecha.reclamo_id &&
+    izquierda.reporte_perdido_id === derecha.reporte_perdido_id &&
+    izquierda.sin_contraparte === derecha.sin_contraparte &&
+    izquierda.motivo_sin_contraparte === derecha.motivo_sin_contraparte;
+}
+
+function validarFormaDevolucionIntegrada(datos: unknown): DatosDevolucionIntegrada {
+  if (!datos || typeof datos !== 'object' || Array.isArray(datos)) {
+    throw crearErrorConEstado('Cuerpo de devolución inválido', 400);
+  }
+  const entrada = datos as Record<string, unknown>;
+  const a10 = validarVerificacionDevolucion(Object.fromEntries(
+    ['nombre_receptor', 'referencia_comprobante', 'observacion', 'usuario_id']
+      .filter((clave) => Object.prototype.hasOwnProperty.call(entrada, clave))
+      .map((clave) => [clave, entrada[clave]]),
+  ));
+  const clavesIntegradas = new Set([
+    'nombre_receptor', 'referencia_comprobante', 'observacion', 'usuario_id',
+    'reclamo_id', 'reporte_perdido_id', 'sin_contraparte', 'motivo_sin_contraparte',
+  ]);
+  for (const clave of Object.keys(entrada)) {
+    if (!clavesIntegradas.has(clave)) {
+      throw crearErrorConEstado(`Campo no admitido en devolución: ${clave}`, 400);
+    }
+  }
+  const lostId = entrada.reporte_perdido_id;
+  const sinContraparte = entrada.sin_contraparte === true;
+  if ((lostId !== undefined) === sinContraparte) {
+    throw crearErrorConEstado(
+      'Debe indicar reporte_perdido_id o sin_contraparte con motivo',
+      400,
+    );
+  }
+  if (lostId !== undefined &&
+      (typeof lostId !== 'number' || !Number.isInteger(lostId) || lostId < 1 || lostId > 2147483647)) {
+    throw crearErrorConEstado('reporte_perdido_id debe ser un entero positivo', 400);
+  }
+  if (sinContraparte) {
+    if (typeof entrada.motivo_sin_contraparte !== 'string' ||
+        !entrada.motivo_sin_contraparte.trim()) {
+      throw crearErrorConEstado('motivo_sin_contraparte es obligatorio', 400);
+    }
+    if (entrada.reclamo_id !== undefined && entrada.reclamo_id !== null &&
+        (typeof entrada.reclamo_id !== 'number' ||
+          !Number.isInteger(entrada.reclamo_id) || entrada.reclamo_id < 1)) {
+      throw crearErrorConEstado('reclamo_id debe ser un entero positivo', 400);
+    }
+  }
+  if (entrada.reclamo_id !== undefined && entrada.reclamo_id !== null &&
+      (typeof entrada.reclamo_id !== 'number' ||
+        !Number.isInteger(entrada.reclamo_id) || entrada.reclamo_id < 1)) {
+    throw crearErrorConEstado('reclamo_id debe ser un entero positivo', 400);
+  }
+  return {
+    nombre_receptor: a10.nombre_receptor,
+    referencia_comprobante: a10.referencia_comprobante,
+    ...(a10.observacion === undefined ? {} : { observacion: a10.observacion }),
+    ...(a10.usuario_id === undefined ? {} : { usuario_id: a10.usuario_id }),
+    reclamo_id: entrada.reclamo_id as number | null | undefined,
+    ...(lostId !== undefined ? { reporte_perdido_id: lostId as number } : {}),
+    ...(sinContraparte ? {
+      sin_contraparte: true,
+      motivo_sin_contraparte: (entrada.motivo_sin_contraparte as string).trim(),
+    } : {}),
+  };
+}
+
 interface ParametrosOperacionReporte {
   readonly id: number;
   readonly operacion: OperacionAdministrativa;
@@ -40,7 +164,18 @@ function crearErrorConEstado(mensaje: string, status: number): Error & { status:
 
 function obtenerA10Valida(detalles: unknown): VerificacionDevolucionA10 | null {
   try {
-    return validarVerificacionDevolucion(detalles);
+    if (!detalles || typeof detalles !== 'object' || Array.isArray(detalles)) {
+      return null;
+    }
+    const detallesA10 = Object.fromEntries(
+      Object.entries(detalles).filter(([clave]) => [
+        'nombre_receptor',
+        'referencia_comprobante',
+        'observacion',
+        'usuario_id',
+      ].includes(clave)),
+    );
+    return validarVerificacionDevolucion(detallesA10);
   } catch (error) {
     if (
       error instanceof Error &&
@@ -147,7 +282,7 @@ async function ejecutarOperacionReporte({
       const idsABloquear = id === contraparteId ? [id] : [id, contraparteId].sort((a, b) => a - b);
 
       const resultadoBloqueo = await client.query<FilaReporte>(
-         `SELECT id, usuario_id, tipo_reporte, estado, activo, titulo, descripcion, contacto,
+         `SELECT id, usuario_id, tipo_reporte, estado, activo, visibilidad, visibilidad_previa_archivo, titulo, descripcion, contacto,
                 categoria_id, TO_CHAR(fecha_incidente, 'YYYY-MM-DD') AS fecha_incidente,
                 campus, ubicacion_id, ubicacion_otro, fecha_creacion
          FROM reportes
@@ -157,18 +292,22 @@ async function ejecutarOperacionReporte({
         [idsABloquear],
       );
 
-      const filaPerdido = resultadoBloqueo.rows.find((r) => r.id === id);
+       const filaPerdido = resultadoBloqueo.rows.find((r) => r.id === id);
       if (!filaPerdido) {
         throw crearErrorConEstado('Reporte no encontrado', 404);
       }
-      reporte = filaPerdido;
+       reporte = filaPerdido;
 
-      if (reporte.activo === false) {
+       if (reporte.activo === false && !(reporte.estado === 'devuelto' && reporte.visibilidad === 'archivado')) {
         throw crearErrorConEstado('No se puede operar sobre un reporte archivado', 409);
       }
-      if (reporte.tipo_reporte !== 'perdido') {
-        throw crearErrorConEstado('Esta operación solo aplica a reportes perdidos', 400);
-      }
+       if (reporte.tipo_reporte !== 'perdido') {
+         throw crearErrorConEstado('Esta operación solo aplica a reportes perdidos', 400);
+       }
+       const filaContraparte = resultadoBloqueo.rows.find((r) => r.id === contraparteId);
+       if (filaContraparte?.visibilidad === 'desactivado') {
+         throw crearErrorConEstado('No se puede operar sobre un reporte desactivado', 409);
+       }
 
       // Consultar si ya tiene enlace de cierre registrado
       const regEnlace = await client.query(`
@@ -221,16 +360,36 @@ async function ejecutarOperacionReporte({
         }
       }
 
-      if (reporte.estado !== 'perdido' && reporte.estado !== 'devuelto') {
-        throw crearErrorConEstado('Transición de estado inválida', 400);
-      }
+       if (reporte.estado !== 'perdido' && reporte.estado !== 'devuelto') {
+         throw crearErrorConEstado('Transición de estado inválida', 400);
+       }
 
-      // Solo si el perdido sigue en 'perdido', validar contextualmente la contraparte
-      if (reporte.estado === 'perdido') {
-        const filaContraparte = resultadoBloqueo.rows.find((r) => r.id === contraparteId);
-        if (!filaContraparte) {
-          throw crearErrorConEstado('La contraparte no existe o no es válida', 400);
-        }
+       // Solo si el perdido sigue en 'perdido', validar contextualmente la contraparte
+        if (reporte.estado === 'perdido') {
+          await client.query(
+            `SELECT id FROM reclamos
+               WHERE reporte_id = ANY($1::int[])
+               ORDER BY id ASC
+               FOR UPDATE`,
+            [idsABloquear],
+          );
+          await client.query(
+            `SELECT id FROM coincidencias
+               WHERE reporte_perdido_id = ANY($1::int[])
+                  OR reporte_encontrado_id = ANY($1::int[])
+               ORDER BY id ASC
+               FOR UPDATE`,
+            [idsABloquear],
+          );
+          if (!filaContraparte) {
+           throw crearErrorConEstado('La contraparte no existe o no es válida', 400);
+         }
+         if (
+           filaContraparte.visibilidad === 'archivado' &&
+           filaContraparte.estado !== 'devuelto'
+         ) {
+           throw crearErrorConEstado('La contraparte archivada no es elegible', 409);
+         }
         if (filaContraparte.tipo_reporte !== 'encontrado') {
           throw crearErrorConEstado('La contraparte debe ser un reporte de tipo encontrado', 400);
         }
@@ -282,7 +441,7 @@ async function ejecutarOperacionReporte({
       }
     } else {
       const resultadoBloqueo = await client.query<FilaReporte>(
-         `SELECT id, usuario_id, tipo_reporte, estado, activo, titulo, descripcion, contacto,
+         `SELECT id, usuario_id, tipo_reporte, estado, activo, visibilidad, visibilidad_previa_archivo, titulo, descripcion, contacto,
                 categoria_id, TO_CHAR(fecha_incidente, 'YYYY-MM-DD') AS fecha_incidente,
                 campus, ubicacion_id, ubicacion_otro, fecha_creacion
          FROM reportes
@@ -296,14 +455,42 @@ async function ejecutarOperacionReporte({
       }
       reporte = resultadoBloqueo.rows[0];
 
-      if (
-        reporte.activo === false &&
-        ['recepcion', 'devolucion', 'donacion', 'edicion'].includes(operacion)
-      ) {
+       if (
+         reporte.activo === false &&
+         ['recepcion', 'devolucion', 'donacion', 'edicion'].includes(operacion)
+       ) {
         throw crearErrorConEstado('No se puede operar sobre un reporte archivado', 409);
       }
 
       await resolverReferenciasContextuales(client, operacion, payloadNormalizado, reporte);
+      if (['devolucion', 'donacion', 'archivo'].includes(operacion)) {
+        await client.query(
+          `SELECT id FROM reclamos
+             WHERE reporte_id = $1
+             ORDER BY id ASC
+             FOR UPDATE`,
+          [id],
+        );
+        await client.query(
+          `SELECT id FROM coincidencias
+             WHERE reporte_perdido_id = $1 OR reporte_encontrado_id = $1
+             ORDER BY id ASC
+             FOR UPDATE`,
+          [id],
+        );
+      }
+    }
+
+    if (operacion === 'cierre' && esCierreHistoricoSinEnlace) {
+      rollbackIntentado = true;
+      await client.query('ROLLBACK');
+      transaccionAbierta = false;
+      return {
+        cambiado: false,
+        id: reporte.id,
+        estado: 'Devuelto',
+        nota: 'Cierre anterior sin contraparte registrada',
+      };
     }
 
     const decision = decidirOperacion({
@@ -329,7 +516,15 @@ async function ejecutarOperacionReporte({
     }
 
     // Aplicar mutación
-    const clavesCambios = Object.keys(decision.cambios) as (keyof FilaReporte)[];
+    const cambiosOperacion = operacion === 'cierre'
+      ? {
+          ...decision.cambios,
+          activo: false,
+          visibilidad: 'archivado' as const,
+          visibilidad_previa_archivo: 'activo' as const,
+        }
+      : decision.cambios;
+    const clavesCambios = Object.keys(cambiosOperacion) as (keyof FilaReporte)[];
     if (clavesCambios.length > 0) {
       const fragmentosSet: string[] = [];
       const valores: unknown[] = [];
@@ -337,7 +532,7 @@ async function ejecutarOperacionReporte({
 
       for (const clave of clavesCambios) {
         fragmentosSet.push(`${clave} = $${indice++}`);
-        valores.push(decision.cambios[clave]);
+        valores.push(cambiosOperacion[clave]);
       }
       valores.push(id);
 
@@ -402,6 +597,7 @@ async function ejecutarOperacionReporte({
         cambiado: true,
         id,
         activo: decision.cambios.activo!,
+        visibilidad: decision.cambios.visibilidad ?? undefined,
       };
     }
 
@@ -437,9 +633,25 @@ function proyectarVerificacionA10(detalles: unknown): VerificacionDevolucionA10 
     referencia_comprobante: string;
     observacion?: string;
     usuario_id?: number;
+    sin_contraparte: boolean | null;
+    motivo_sin_contraparte: string | null;
+    reporte_perdido_id: number | null;
+    reclamo_id: number | null;
   } = {
     nombre_receptor: d.nombre_receptor,
     referencia_comprobante: d.referencia_comprobante,
+    sin_contraparte: typeof d.sin_contraparte === 'boolean' ? d.sin_contraparte : null,
+    motivo_sin_contraparte: typeof d.motivo_sin_contraparte === 'string'
+      ? d.motivo_sin_contraparte.trim() || null
+      : null,
+    reporte_perdido_id: typeof d.reporte_perdido_id === 'number' &&
+      Number.isInteger(d.reporte_perdido_id) && d.reporte_perdido_id > 0
+      ? d.reporte_perdido_id
+      : null,
+    reclamo_id: typeof d.reclamo_id === 'number' &&
+      Number.isInteger(d.reclamo_id) && d.reclamo_id > 0
+      ? d.reclamo_id
+      : null,
   };
   if (typeof d.observacion === 'string' && d.observacion.trim() !== '') {
     resultado.observacion = d.observacion.trim();
@@ -580,6 +792,7 @@ async function consultarCandidatosCierre(
            TO_CHAR(r.fecha_creacion, 'YYYY-MM-DD HH24:MI') AS fecha,
            r.campus,
            COALESCE(u.nombre, r.ubicacion_otro) AS ubicacion,
+           r.imagen,
            entrega_original.id AS registro_devolucion_id,
            entrega_original.detalles AS detalles_entrega,
            (r.activo = false) AS archivado,
@@ -639,12 +852,408 @@ async function consultarCandidatosCierre(
       id: Number(fila.id),
       titulo: String(fila.titulo),
       estado: 'Devuelto' as const,
-      fecha: String(fila.fecha),
-      campus: String(fila.campus),
-      ubicacion: fila.ubicacion ? String(fila.ubicacion) : null,
-      archivado: Boolean(fila.archivado),
+       fecha: String(fila.fecha),
+       campus: String(fila.campus),
+       ubicacion: fila.ubicacion ? String(fila.ubicacion) : null,
+       imagen: fila.imagen == null ? null : String(fila.imagen),
+       archivado: Boolean(fila.archivado),
       usado: Boolean(fila.usado),
     }));
 }
 
-export { ejecutarOperacionReporte, consultarTrazaReporte, consultarCandidatosCierre };
+async function consultarCandidatosDevolucion(
+  id: number,
+  parametros: { readonly q?: unknown; readonly reclamo_id?: unknown; readonly limite?: unknown; readonly cursor_id?: unknown },
+): Promise<{ candidatos: readonly Record<string, unknown>[]; siguiente_cursor: { id: number } | null }> {
+  const limite = parametros.limite === undefined ? 20 : Number(parametros.limite);
+  const cursor = parametros.cursor_id === undefined ? null : Number(parametros.cursor_id);
+  if (!Number.isInteger(limite) || limite < 1 || limite > 50 ||
+      (cursor !== null && (!Number.isInteger(cursor) || cursor < 1))) {
+    throw crearErrorConEstado('Parámetros de candidatos inválidos', 400);
+  }
+  const q = parametros.q === undefined ? '' : String(parametros.q).trim();
+  if (q.length > 100) throw crearErrorConEstado('q excede el máximo permitido', 400);
+  const qNormalizada = q.replace(/^#(?=\d)/, '');
+  const idConsulta = /^\d+$/.test(qNormalizada) ? qNormalizada : null;
+  const tituloConsulta = qNormalizada ? `%${escaparIlikeLiteral(qNormalizada)}%` : null;
+  const reclamoId = parametros.reclamo_id === undefined ? null : Number(parametros.reclamo_id);
+  if (reclamoId !== null && (!Number.isInteger(reclamoId) || reclamoId < 1)) {
+    throw crearErrorConEstado('reclamo_id inválido', 400);
+  }
+  const encontrado = await pool.query(
+    'SELECT id, tipo_reporte FROM reportes WHERE id = $1',
+    [id],
+  );
+  if (encontrado.rows.length === 0) {
+    throw crearErrorConEstado('Reporte no encontrado', 404);
+  }
+  if (encontrado.rows[0].tipo_reporte !== 'encontrado') {
+    throw crearErrorConEstado('Los candidatos solo aplican a reportes encontrados', 400);
+  }
+  if (reclamoId !== null) {
+    const reclamo = await pool.query(
+      `SELECT id, reporte_id, usuario_id, COALESCE(estado, 'pendiente') AS estado
+         FROM reclamos
+        WHERE id = $1`,
+      [reclamoId],
+    );
+    if (reclamo.rows.length === 0) {
+      throw crearErrorConEstado('Reclamo no encontrado', 404);
+    }
+    if (Number(reclamo.rows[0].reporte_id) !== id) {
+      throw crearErrorConEstado('El reclamo no pertenece al reporte', 400);
+    }
+    if (!['pendiente', 'aprobado'].includes(String(reclamo.rows[0].estado))) {
+      throw crearErrorConEstado('El reclamo no es elegible para devolución', 409);
+    }
+  }
+  const condiciones = [
+    `r.tipo_reporte = 'perdido'`,
+    `r.estado = 'perdido'`,
+    `r.visibilidad = 'activo'`,
+    `r.activo = TRUE`,
+    `NOT EXISTS (
+       SELECT 1 FROM registro_administradores enlace
+       WHERE enlace.tabla_destino = 'reportes'
+         AND enlace.id_destino = r.id
+         AND enlace.accion = 'cierre_reporte'
+     )`,
+  ];
+  const resultado = await pool.query(
+     `SELECT r.id, r.titulo, r.estado, r.visibilidad, r.activo, r.imagen,
+            TO_CHAR(r.fecha_incidente, 'YYYY-MM-DD') AS fecha_incidente,
+            r.campus, COALESCE(u.nombre, r.ubicacion_otro) AS ubicacion,
+            r.usuario_id
+       FROM reportes r
+       LEFT JOIN ubicaciones u ON u.id = r.ubicacion_id
+      WHERE ${condiciones.join(' AND ')}
+        AND ($1::integer IS NULL OR EXISTS (
+          SELECT 1 FROM reclamos rc
+          WHERE rc.id = $1 AND rc.reporte_id = $2
+            AND COALESCE(rc.estado, 'pendiente') IN ('pendiente', 'aprobado')
+            AND rc.usuario_id = r.usuario_id
+        ))
+         AND (($3::text IS NULL AND $4::text IS NULL)
+              OR r.id::text = $3
+              OR r.titulo ILIKE $4 ESCAPE E'\\\\')
+         AND ($5::integer IS NULL OR r.id < $5)
+       ORDER BY r.id DESC
+       LIMIT $6`,
+     [reclamoId, id, idConsulta, tituloConsulta, cursor, limite + 1],
+  );
+  const filas = resultado.rows.slice(0, limite).map((fila) => ({
+    id: Number(fila.id),
+    titulo: String(fila.titulo),
+    estado: String(fila.estado),
+    visibilidad: String(fila.visibilidad),
+    activo: Boolean(fila.activo),
+    fecha_incidente: String(fila.fecha_incidente),
+     campus: String(fila.campus),
+     ubicacion: fila.ubicacion == null ? null : String(fila.ubicacion),
+     imagen: fila.imagen == null ? null : String(fila.imagen),
+     usuario_id: fila.usuario_id == null ? null : Number(fila.usuario_id),
+  }));
+  return {
+    candidatos: filas,
+    siguiente_cursor: resultado.rows.length > limite && filas.length > 0
+      ? { id: Number(filas[filas.length - 1].id) }
+      : null,
+  };
+}
+
+async function ejecutarDevolucionIntegrada({
+  id,
+  actor,
+  payload,
+}: {
+  readonly id: number;
+  readonly actor: PerfilAdministrador;
+  readonly payload: unknown;
+}) {
+  const datos = validarFormaDevolucionIntegrada(payload);
+  const client = await pool.connect();
+  let abierta = false;
+  try {
+    await client.query('BEGIN');
+    abierta = true;
+    const idsReportes = datos.reporte_perdido_id == null
+      ? [id]
+      : [id, datos.reporte_perdido_id].sort((a, b) => a - b);
+    const reportes = await client.query<FilaReporte>(
+      `SELECT id, usuario_id, tipo_reporte, estado, activo, visibilidad,
+              visibilidad_previa_archivo, titulo, descripcion, contacto,
+              categoria_id, TO_CHAR(fecha_incidente, 'YYYY-MM-DD') AS fecha_incidente,
+              campus, ubicacion_id, ubicacion_otro, fecha_creacion
+         FROM reportes
+        WHERE id = ANY($1::int[])
+        ORDER BY id ASC
+        FOR UPDATE`,
+      [idsReportes],
+    );
+    const encontrado = reportes.rows.find((fila) => Number(fila.id) === id);
+    if (!encontrado) throw crearErrorConEstado('Reporte no encontrado', 404);
+    if (encontrado.visibilidad === 'desactivado') {
+      throw crearErrorConEstado('No se puede operar sobre un reporte desactivado', 409);
+    }
+    if (datos.usuario_id !== undefined) {
+      const usuario = await client.query(
+        'SELECT id FROM usuarios WHERE id = $1',
+        [datos.usuario_id],
+      );
+      if (usuario.rows.length === 0) {
+        throw crearErrorConEstado('El usuario especificado no existe', 400);
+      }
+    }
+    if (encontrado.estado === 'devuelto') {
+      const auditoria = await client.query(
+        `SELECT detalles FROM registro_administradores
+          WHERE tabla_destino = 'reportes' AND id_destino = $1
+            AND accion = 'devolucion_reporte'
+          ORDER BY id DESC LIMIT 1`,
+        [id],
+      );
+      const detallesPersistidos = auditoria.rows[0]?.detalles;
+      const identidadPersistida = detallesPersistidos && typeof detallesPersistidos === 'string'
+        ? JSON.parse(detallesPersistidos)
+        : detallesPersistidos;
+      const identidadSolicitada = {
+        nombre_receptor: datos.nombre_receptor,
+        referencia_comprobante: datos.referencia_comprobante,
+        ...(datos.observacion ? { observacion: datos.observacion } : {}),
+        ...(datos.usuario_id === undefined ? {} : { usuario_id: datos.usuario_id }),
+        ...(datos.reclamo_id == null ? {} : { reclamo_id: datos.reclamo_id }),
+        ...(datos.reporte_perdido_id == null
+          ? { sin_contraparte: true, motivo_sin_contraparte: datos.motivo_sin_contraparte }
+          : { reporte_perdido_id: datos.reporte_perdido_id }),
+      };
+      if (
+        identidadPersistida &&
+        mismaIdentidadDevolucion(
+          normalizarIdentidadDevolucion(identidadPersistida),
+          normalizarIdentidadDevolucion(identidadSolicitada),
+        )
+      ) {
+        await client.query('ROLLBACK');
+        abierta = false;
+        return {
+          reporte: { ...encontrado, estado: 'Devuelto', activo: Boolean(encontrado.activo), visibilidad: encontrado.visibilidad },
+          ...(datos.reclamo_id == null ? {} : {
+            reclamo: { id: datos.reclamo_id, reporte_id: id, estado: 'aprobado' },
+          }),
+          cambiado: false,
+        };
+      }
+      throw crearErrorConEstado('El reporte ya fue devuelto con otra evidencia', 409);
+    }
+    if (
+      encontrado.visibilidad === 'archivado' ||
+      encontrado.activo === false ||
+      encontrado.tipo_reporte !== 'encontrado' ||
+      encontrado.estado !== 'en_servicios'
+    ) {
+      throw crearErrorConEstado('El reporte debe estar en servicios para devolverse', 409);
+    }
+    const perdido = datos.reporte_perdido_id == null
+      ? null
+      : reportes.rows.find((fila) => Number(fila.id) === datos.reporte_perdido_id) ?? null;
+    if (datos.reporte_perdido_id != null && !perdido) {
+      throw crearErrorConEstado('Reporte perdido no encontrado', 404);
+    }
+    if (perdido) {
+      if (perdido.visibilidad === 'desactivado') {
+        throw crearErrorConEstado('No se puede operar sobre un reporte desactivado', 409);
+      }
+      if (perdido.tipo_reporte !== 'perdido' || perdido.estado !== 'perdido' ||
+          perdido.visibilidad !== 'activo' || perdido.activo !== true) {
+        throw crearErrorConEstado('La contraparte perdida no es elegible', 409);
+      }
+    }
+
+    const reclamos = await client.query<FilaReclamoIntegrada>(
+      `SELECT id, reporte_id, usuario_id, COALESCE(estado, 'pendiente') AS estado
+         FROM reclamos
+        WHERE reporte_id = ANY($1::int[])
+        ORDER BY id ASC
+        FOR UPDATE`,
+      [[id, ...(datos.reporte_perdido_id == null ? [] : [datos.reporte_perdido_id])]],
+    );
+    const seleccionado = datos.reclamo_id == null
+      ? null
+      : reclamos.rows.find((fila) => Number(fila.id) === datos.reclamo_id) ?? null;
+    if (datos.reclamo_id != null && !seleccionado) {
+      throw crearErrorConEstado('Reclamo no encontrado para el reporte', 404);
+    }
+    if (seleccionado && Number(seleccionado.reporte_id) !== id) {
+      throw crearErrorConEstado('El reclamo no pertenece al reporte encontrado', 400);
+    }
+    const aprobado = reclamos.rows.find(
+      (fila) => fila.estado === 'aprobado',
+    );
+    if (aprobado && (!seleccionado || Number(aprobado.id) !== Number(seleccionado.id))) {
+      throw crearErrorConEstado('El reporte ya tiene otro reclamo aprobado', 409);
+    }
+    if (seleccionado && !['pendiente', 'aprobado'].includes(String(seleccionado.estado))) {
+      throw crearErrorConEstado('El reclamo seleccionado no puede resolverse', 409);
+    }
+    if (seleccionado && perdido &&
+        Number(perdido.usuario_id) !== Number(seleccionado.usuario_id)) {
+      throw crearErrorConEstado('La contraparte no pertenece al reclamante', 409);
+    }
+
+    const coincidencias = await client.query(
+      `SELECT id
+         FROM coincidencias
+        WHERE reporte_perdido_id = ANY($1::int[])
+           OR reporte_encontrado_id = ANY($1::int[])
+        ORDER BY id ASC
+        FOR UPDATE`,
+      [idsReportes],
+    );
+    void coincidencias;
+
+    if (perdido) {
+      const enlace = await client.query(
+        `SELECT id FROM registro_administradores
+          WHERE tabla_destino = 'reportes'
+            AND id_destino = $1
+            AND accion = 'cierre_reporte'
+          LIMIT 1`,
+        [perdido.id],
+      );
+      if (enlace.rows.length > 0) {
+        throw crearErrorConEstado('El reporte perdido ya está enlazado', 409);
+      }
+    }
+
+    if (seleccionado && seleccionado.estado === 'pendiente') {
+      await client.query(
+        `UPDATE reclamos SET estado = 'aprobado', fecha_actualizacion = CURRENT_TIMESTAMP WHERE id = $1`,
+        [seleccionado.id],
+      );
+      await client.query(
+        `INSERT INTO registro_administradores
+          (administrador_id, accion, tabla_destino, id_destino, detalles)
+         VALUES ($1, 'resolucion_reclamo', 'reclamos', $2, $3)`,
+        [actor.id, seleccionado.id, JSON.stringify({
+          reporte_id: id,
+          usuario_id: Number(seleccionado.usuario_id),
+          estado_anterior: 'pendiente',
+          estado_nuevo: 'aprobado',
+        })],
+      );
+      await crearNotificacionReclamoIntegrada(client, Number(seleccionado.usuario_id), id, 'aprobado');
+    }
+
+    for (const reporteId of idsReportes) {
+      await expirarCoincidenciasPendientes(reporteId, client);
+    }
+    await cerrarReclamosPendientes(client, {
+      reporteId: id,
+      administradorId: actor.id,
+      estado: 'rechazado',
+    });
+
+    const detallesEntrega: Record<string, unknown> = {
+      ...datos,
+      ...(datos.reporte_perdido_id != null
+        ? { reporte_perdido_id: datos.reporte_perdido_id }
+        : { sin_contraparte: true }),
+    };
+    await client.query(
+      `UPDATE reportes
+          SET estado = 'devuelto', visibilidad = 'archivado',
+              activo = FALSE, visibilidad_previa_archivo = 'activo'
+        WHERE id = $1`,
+      [id],
+    );
+    await client.query(
+      `INSERT INTO historial (reporte_id, accion, valor_anterior, valor_nuevo, realizado_por, tipo_realizado_por)
+       VALUES ($1, 'devolucion', 'en_servicios', 'devuelto', $2, 'admin')`,
+      [id, actor.id],
+    );
+    await client.query(
+      `INSERT INTO registro_administradores
+        (administrador_id, accion, tabla_destino, id_destino, detalles)
+       VALUES ($1, 'devolucion_reporte', 'reportes', $2, $3)`,
+      [actor.id, id, JSON.stringify(detallesEntrega)],
+    );
+    if (perdido) {
+      await client.query(
+        `UPDATE reportes
+            SET estado = 'devuelto', visibilidad = 'archivado',
+                activo = FALSE, visibilidad_previa_archivo = 'activo'
+          WHERE id = $1`,
+        [perdido.id],
+      );
+      await client.query(
+        `INSERT INTO historial (reporte_id, accion, valor_anterior, valor_nuevo, realizado_por, tipo_realizado_por)
+         VALUES ($1, 'cierre', 'perdido', 'devuelto', $2, 'admin')`,
+        [perdido.id, actor.id],
+      );
+      await client.query(
+        `INSERT INTO registro_administradores
+          (administrador_id, accion, tabla_destino, id_destino, detalles)
+         VALUES ($1, 'cierre_reporte', 'reportes', $2, $3)`,
+        [actor.id, perdido.id, JSON.stringify({
+          reporte_encontrado_id: id,
+          reclamo_id: datos.reclamo_id ?? null,
+        })],
+      );
+    }
+    await client.query('COMMIT');
+    abierta = false;
+    return {
+      reporte: { ...encontrado, estado: 'Devuelto', activo: false, visibilidad: 'archivado' },
+      ...(perdido ? {
+        reporte_perdido: { ...perdido, estado: 'Devuelto', activo: false, visibilidad: 'archivado' },
+      } : {}),
+      ...(seleccionado ? {
+        reclamo: {
+          id: Number(seleccionado.id),
+          reporte_id: Number(seleccionado.reporte_id),
+          estado: 'aprobado',
+        },
+      } : {}),
+      cambiado: true,
+    };
+  } catch (error) {
+    if (abierta) {
+      try { await client.query('ROLLBACK'); } catch (_rollback) { /* conserva error original */ }
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+type FilaReclamoIntegrada = {
+  id: number | string;
+  reporte_id: number | string;
+  usuario_id: number | string;
+  estado: string;
+};
+
+async function crearNotificacionReclamoIntegrada(
+  acceso: Pick<PoolClient, 'query'>,
+  usuarioId: number,
+  reporteId: number,
+  resultado: 'aprobado',
+) {
+  await acceso.query(
+    `INSERT INTO notificaciones
+      (usuario_id, titulo, mensaje, tipo, reporte_relacionado_id, coincidencia_id, leido)
+     VALUES ($1, $2, $3, 'reclamo', $4, NULL, FALSE)`,
+    [usuarioId, 'Actualización de tu reclamo', 'Tu reclamo fue aprobado por Servicios Estudiantiles.', reporteId],
+  );
+  void resultado;
+}
+
+export {
+  ejecutarOperacionReporte,
+  consultarTrazaReporte,
+  consultarCandidatosCierre,
+  consultarCandidatosDevolucion,
+  ejecutarDevolucionIntegrada,
+  normalizarIdentidadDevolucion,
+  validarFormaDevolucionIntegrada,
+};

@@ -16,6 +16,7 @@ import {
   limitadorCrearReporte,
   limitadorLecturaPublicaCompartido,
   limitadorReclamar,
+  limitadorVisibilidadEstudianteCompartido,
 } from '../config/rateLimit';
 
 const router = express.Router();
@@ -25,6 +26,24 @@ router.post('/', autenticar, limitadorCrearReporte(), upload.single('image'), re
 router.get('/', limitadorLecturaPublicaCompartido, reportController.obtenerTodos);
 router.get('/stats', limitadorLecturaPublicaCompartido, reportController.obtenerEstadisticas);
 router.get('/usuario/:usuarioId', autenticar, reportController.obtenerPorUsuario);
+router.post(
+  '/:id/desactivacion',
+  autenticar,
+  limitadorVisibilidadEstudianteCompartido,
+  validarIdRuta,
+  express.json({ strict: false }),
+  manejarErrorJsonInvalido,
+  reportController.desactivar,
+);
+router.post(
+  '/:id/reactivacion',
+  autenticar,
+  limitadorVisibilidadEstudianteCompartido,
+  validarIdRuta,
+  express.json({ strict: false }),
+  manejarErrorJsonInvalido,
+  reportController.reactivar,
+);
 router.post(
   '/:id/reclamar',
   autenticar,

@@ -236,12 +236,12 @@ describe('006A T6: Recepción y traza base (POST .../recepcion y GET .../histori
     await client.query(
       `INSERT INTO reportes (
          id, usuario_id, administrador_id, titulo, descripcion, contacto, categoria_id,
-         fecha_incidente, campus, ubicacion_id, tipo_reporte, estado, activo, imagen
+         fecha_incidente, campus, ubicacion_id, tipo_reporte, estado, activo, visibilidad, imagen
        ) VALUES (
          $1, $2, NULL, 'Objeto encontrado para recepción', 'Desc', 'c@test', $3,
-         '2026-11-01', $4, $5, $6, $7, $8, 'img.png'
+         '2026-11-01', $4, $5, $6, $7, $8, $9, 'img.png'
        )`,
-      [id, fixtures.usuarioId, fixtures.categoriaId, fixtures.campus, fixtures.ubicacionId, tipo, estado, activo],
+       [id, fixtures.usuarioId, fixtures.categoriaId, fixtures.campus, fixtures.ubicacionId, tipo, estado, activo, activo ? 'activo' : 'archivado'],
     );
     if (estado !== 'encontrado' && estado !== 'perdido') {
       if (tipo === 'encontrado' && (estado === 'devuelto' || estado === 'donado')) {
@@ -397,6 +397,8 @@ describe('006A T6: Recepción y traza base (POST .../recepcion y GET .../histori
         referencia_comprobante: 'Credencial universitaria vigente',
         observacion: 'Entregado en ventanilla central',
         usuario_id: fixtures.usuarioId,
+        sin_contraparte: true,
+        motivo_sin_contraparte: 'Retiro presencial sin reporte perdido',
       };
 
       // 401 sin token
@@ -445,10 +447,14 @@ describe('006A T6: Recepción y traza base (POST .../recepcion y GET .../histori
         .set('Authorization', `Bearer ${fixtures.tokenServicios}`)
         .send(cuerpoA10Valido);
       expect(resDev.status).toBe(200);
-      expect(resDev.body).toEqual({
-        cambiado: true,
-        id: reporteId,
-        estado: 'Devuelto',
+      expect(resDev.body).toMatchObject({
+      cambiado: true,
+        reporte: {
+          id: reporteId,
+          estado: 'Devuelto',
+          activo: false,
+          visibilidad: 'archivado',
+        },
       });
 
       // Traza debe contener la verificación de devolución A10
@@ -461,6 +467,10 @@ describe('006A T6: Recepción y traza base (POST .../recepcion y GET .../histori
         referencia_comprobante: 'Credencial universitaria vigente',
         observacion: 'Entregado en ventanilla central',
         usuario_id: fixtures.usuarioId,
+        sin_contraparte: true,
+        motivo_sin_contraparte: 'Retiro presencial sin reporte perdido',
+        reporte_perdido_id: null,
+        reclamo_id: null,
       });
 
       // No-op 200 con cambiado: false
@@ -469,10 +479,13 @@ describe('006A T6: Recepción y traza base (POST .../recepcion y GET .../histori
         .set('Authorization', `Bearer ${fixtures.tokenAdmin}`)
         .send(cuerpoA10Valido);
       expect(resNoOp.status).toBe(200);
-      expect(resNoOp.body).toEqual({
+      expect(resNoOp.body).toMatchObject({
         cambiado: false,
-        id: reporteId,
-        estado: 'Devuelto',
+        reporte: {
+          id: reporteId,
+          estado: 'Devuelto',
+          visibilidad: 'archivado',
+        },
       });
     }));
 
@@ -489,6 +502,8 @@ describe('006A T6: Recepción y traza base (POST .../recepcion y GET .../histori
         .send({
           nombre_receptor: 'Receptor Encontrado',
           referencia_comprobante: 'Credencial Universitaria',
+          sin_contraparte: true,
+          motivo_sin_contraparte: 'Entrega presencial sin reporte perdido',
         });
 
       // 401 sin token
@@ -796,6 +811,7 @@ describe('006A T6: Recepción y traza base (POST .../recepcion y GET .../histori
         cambiado: true,
         id: terminalId,
         activo: false,
+        visibilidad: 'archivado',
       });
 
       const filaArchivada = (await client.query('SELECT estado, activo FROM reportes WHERE id = $1', [terminalId])).rows[0];
@@ -824,6 +840,7 @@ describe('006A T6: Recepción y traza base (POST .../recepcion y GET .../histori
         cambiado: true,
         id: terminalId,
         activo: true,
+        visibilidad: 'activo',
       });
 
       const filaReactivada = (await client.query('SELECT estado, activo FROM reportes WHERE id = $1', [terminalId])).rows[0];

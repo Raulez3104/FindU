@@ -35,7 +35,7 @@ describe('núcleo de reclamos', () => {
   test('crea una única fila pendiente bajo lock y devuelve proyección normalizada', async () => {
     const client = clienteConRespuestas(
       { rows: [] },
-      { rows: [{ id: 4, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true }] },
+       { rows: [{ id: 4, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true, visibilidad: 'activo' }] },
       { rows: [] },
       { rows: [{ cantidad: '9' }] },
       { rows: [{ id: 21, reporte_id: 4, estado: 'pendiente', fecha_creacion: fecha, fecha_actualizacion: fecha }] },
@@ -67,7 +67,7 @@ describe('núcleo de reclamos', () => {
     async (estado) => {
       const client = clienteConRespuestas(
         { rows: [] },
-        { rows: [{ id: 4, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true }] },
+         { rows: [{ id: 4, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true, visibilidad: 'activo' }] },
         { rows: [{ id: 21, reporte_id: 4, usuario_id: 7, estado, fecha_creacion: fecha, fecha_actualizacion: fecha }] },
       );
       await expect(crearReclamo(4, 7, {})).rejects.toMatchObject({ status: 409 });
@@ -80,7 +80,7 @@ describe('núcleo de reclamos', () => {
     async (estado) => {
       const client = clienteConRespuestas(
         { rows: [] },
-        { rows: [{ id: 4, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true }] },
+       { rows: [{ id: 4, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true, visibilidad: 'activo' }] },
         { rows: [{ id: 21, reporte_id: 4, usuario_id: 7, estado, fecha_creacion: fecha, fecha_actualizacion: fecha }] },
       );
       await expect(crearReclamo(4, 7, undefined)).resolves.toMatchObject({
@@ -91,11 +91,59 @@ describe('núcleo de reclamos', () => {
     },
   );
 
+  test('rechaza al autor antes de consultar idempotencia, cupo o escribir', async () => {
+    const client = clienteConRespuestas(
+      { rows: [] },
+      { rows: [{
+        id: 4,
+        usuario_id: 7,
+        tipo_reporte: 'encontrado',
+        estado: 'encontrado',
+        activo: true,
+        visibilidad: 'activo',
+      }] },
+    );
+
+    await expect(crearReclamo(4, 7, {})).rejects.toMatchObject({
+      status: 403,
+      message: 'No puedes reclamar tu propio reporte',
+    });
+    const sql = client.query.mock.calls.map((llamada) => String(llamada[0])).join('\n');
+    expect(sql).toContain('usuario_id');
+    expect(sql).not.toContain('FROM reclamos');
+    expect(sql).not.toContain('INSERT INTO notificaciones');
+    expect(sql).not.toContain('INSERT INTO reclamos');
+  });
+
+  test('permite reclamar un reporte administrativo sin autor', async () => {
+    const client = clienteConRespuestas(
+      { rows: [] },
+      { rows: [{
+        id: 4,
+        usuario_id: null,
+        tipo_reporte: 'encontrado',
+        estado: 'encontrado',
+        activo: true,
+        visibilidad: 'activo',
+      }] },
+      { rows: [] },
+      { rows: [{ cantidad: '0' }] },
+      { rows: [{ id: 22, reporte_id: 4, usuario_id: 7, estado: 'pendiente', fecha_creacion: fecha, fecha_actualizacion: fecha }] },
+      { rows: [] },
+      { rows: [] },
+    );
+
+    await expect(crearReclamo(4, 7, {})).resolves.toMatchObject({
+      creado: true,
+      reclamo: { id: 22, estado: 'pendiente' },
+    });
+  });
+
   test('bloquea cupo normalizado de 10 y legado mayor a 10', async () => {
     for (const cantidad of ['10', '12']) {
       const client = clienteConRespuestas(
         { rows: [] },
-        { rows: [{ id: 4, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true }] },
+         { rows: [{ id: 4, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true, visibilidad: 'activo' }] },
         { rows: [] },
         { rows: [{ cantidad }] },
         { rows: [] },
@@ -107,7 +155,7 @@ describe('núcleo de reclamos', () => {
 
   test('consulta propia no expone filas ajenas y calcula el límite en servidor', async () => {
     pool.query
-      .mockResolvedValueOnce({ rows: [{ id: 4, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true }] })
+       .mockResolvedValueOnce({ rows: [{ id: 4, tipo_reporte: 'encontrado', estado: 'encontrado', activo: true, visibilidad: 'activo' }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ aprobado: false, pendientes: '10' }] });
     await expect(obtenerReclamoPropio(4, 7, {})).resolves.toEqual({

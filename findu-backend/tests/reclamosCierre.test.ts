@@ -7,6 +7,7 @@ jest.mock('../config/database', () => ({
 import pool = require('../config/database');
 import { cerrarReclamosPendientes } from '../services/reclamoService';
 import { ejecutarOperacionReporte } from '../services/servicioOperacionesReportes';
+import { ejecutarDevolucionIntegrada } from '../services/servicioOperacionesReportes';
 import type { FilaReporte, PerfilAdministrador } from '../types/modelos';
 
 const actor: PerfilAdministrador = {
@@ -116,10 +117,6 @@ describe('cierre atómico de reclamos pendientes', () => {
   });
 
   test.each([
-    ['devolucion' as const, {
-      nombre_receptor: 'Receptor ficticio',
-      referencia_comprobante: 'REF-FICTICIA',
-    }, 'rechazado'],
     ['donacion' as const, undefined, 'rechazado'],
     ['archivo' as const, undefined, 'cancelado'],
   ])('%s efectiva ejecuta el cierre de reclamos en el mismo cliente antes del commit', async (
@@ -155,5 +152,48 @@ describe('cierre atómico de reclamos pendientes', () => {
     expect(cierre).toBeGreaterThan(0);
     expect(cierre).toBeLessThan(commit);
     expect(query.mock.calls[cierre][1]).toEqual([estadoDestino, 20]);
+  });
+
+  test('devolución integrada aprueba/cierra pendientes y mantiene locks antes del commit', async () => {
+    const query = jest.fn(async (sql: string) => {
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+        return { rows: [], rowCount: 1 };
+      }
+      if (/FROM reportes/.test(sql) && /FOR UPDATE/.test(sql)) {
+        return { rows: [reporte()] };
+      }
+      if (/FROM reclamos/.test(sql) && /FOR UPDATE/.test(sql)) {
+        return { rows: [{ id: 31, reporte_id: 20, usuario_id: 8, estado: 'pendiente' }] };
+      }
+      if (/FROM coincidencias/.test(sql) && /FOR UPDATE/.test(sql)) {
+        return { rows: [] };
+      }
+      if (/UPDATE reclamos/.test(sql)) {
+        return { rows: [{ id: 31, usuario_id: 8 }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 1 };
+    });
+    (pool.connect as jest.Mock).mockResolvedValueOnce({
+      query,
+      release: jest.fn(),
+    });
+
+    await expect(ejecutarDevolucionIntegrada({
+      id: 20,
+      actor,
+      payload: {
+        nombre_receptor: 'Receptor ficticio',
+        referencia_comprobante: 'REF-FICTICIA',
+        sin_contraparte: true,
+        motivo_sin_contraparte: 'Retiro presencial',
+      },
+    })).resolves.toMatchObject({ cambiado: true });
+
+    const sentencias = query.mock.calls.map(([sql]) => String(sql));
+    const locks = sentencias
+      .filter((sql) => /FROM (reportes|reclamos|coincidencias)/.test(sql) && /FOR UPDATE/.test(sql))
+      .map((sql) => /FROM (reportes|reclamos|coincidencias)/.exec(sql)?.[1]);
+    expect(locks).toEqual(['reportes', 'reclamos', 'coincidencias']);
+    expect(sentencias.indexOf('COMMIT')).toBeGreaterThan(sentencias.findIndex((sql) => /UPDATE reclamos/.test(sql)));
   });
 });

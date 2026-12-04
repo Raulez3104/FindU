@@ -81,6 +81,32 @@ function obtenerEstadisticas(_req: Request, res: Response) {
     });
 }
 
+async function cambiarVisibilidad(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+  accion: 'desactivar' | 'reactivar',
+) {
+  try {
+    const resultado = await reportService.cambiarVisibilidadPropia({
+      reporteId: req.params.id,
+      actorId: req.usuario!.id,
+      accion,
+    });
+    return res.status(200).json(resultado);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+function desactivar(req: Request, res: Response, next: NextFunction) {
+  return cambiarVisibilidad(req, res, next, 'desactivar');
+}
+
+function reactivar(req: Request, res: Response, next: NextFunction) {
+  return cambiarVisibilidad(req, res, next, 'reactivar');
+}
+
 async function obtenerCoincidencias(req: Request, res: Response, next: NextFunction) {
   try {
     const resultado = await reportService.obtenerCoincidencias(Number(req.params.id), req.actor!);
@@ -97,4 +123,6 @@ export {
   obtenerPorId,
   obtenerEstadisticas,
   obtenerCoincidencias,
+  desactivar,
+  reactivar,
 };

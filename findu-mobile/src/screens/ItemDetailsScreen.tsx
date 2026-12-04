@@ -12,6 +12,9 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import {
   esReporteNoEncontrado,
+  esEstadoOperativoElegible,
+  desactivarReporte,
+  reactivarReporte,
   obtenerReporte,
   obtenerReportePropio,
   type ReportePublico,
@@ -40,6 +43,7 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
   const [reclamoEnviando, setReclamoEnviando] = useState(false);
   const [reclamoError, setReclamoError] = useState<string | null>(null);
   const [reclamoAviso, setReclamoAviso] = useState<string | null>(null);
+  const [visibilidadEnviando, setVisibilidadEnviando] = useState(false);
 
   const cargarReclamo = useCallback(async (reporteId: number) => {
     setReclamoLoading(true);
@@ -92,6 +96,12 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
   }, [cargarReporte]);
 
   const ubicacion = data ? data.ubicacion_nombre || data.ubicacion_otro || 'Sin ubicación' : '';
+  const esAutorDelReporte = Boolean(
+    data &&
+      data.usuario_id !== null &&
+      Number.isSafeInteger(Number(usuarioId)) &&
+      Number(data.usuario_id) === Number(usuarioId)
+  );
 
   const handleShare = async () => {
     if (!data) {
@@ -133,6 +143,19 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
     } finally {
       setReclamoEnviando(false);
     }
+  };
+
+  const cambiarVisibilidad = () => {
+    if (!esModoPropio || !data || visibilidadEnviando || !esEstadoOperativoElegible(data.estado)) {
+      return;
+    }
+    const reactivar = data.visibilidad === 'desactivado';
+    setVisibilidadEnviando(true);
+    const operacion = reactivar ? reactivarReporte : desactivarReporte;
+    void operacion(data.id)
+      .then(() => cargarReporte())
+      .catch(() => setError('No se pudo cambiar la visibilidad del reporte.'))
+      .finally(() => setVisibilidadEnviando(false));
   };
 
   const reclamo = proyeccionReclamo?.reclamos[0];
@@ -280,6 +303,15 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
                 <View className="mt-2 rounded-full bg-gray-100 px-3 py-1">
                   <Text className="text-sm font-semibold text-gray-700">{data.estado}</Text>
                 </View>
+                <View className="mt-2 rounded-full bg-orange-50 px-3 py-1">
+                  <Text className="text-sm font-semibold text-orange-700">
+                    {data.visibilidad === 'desactivado'
+                      ? 'Desactivado'
+                      : data.visibilidad === 'archivado' || !data.activo
+                        ? 'Archivado'
+                        : 'Activo'}
+                  </Text>
+                </View>
               </View>
             </View>
 
@@ -370,7 +402,7 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
                     {presentacionReclamo[reclamo.estado].descripcion}
                   </Text>
                 </View>
-              ) : proyeccionReclamo?.reclamable ? (
+              ) : !esAutorDelReporte && proyeccionReclamo?.reclamable ? (
                 <View className="mt-3">
                   <Text className="text-base font-bold text-gray-950">¿Es tuyo?</Text>
                   <Text className="mt-2 text-sm leading-5 text-gray-600">
@@ -421,6 +453,24 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
                 <Text className="font-semibold text-white">Compartir</Text>
               </TouchableOpacity>
             </View>
+            {esModoPropio &&
+            data.visibilidad !== 'archivado' &&
+            esEstadoOperativoElegible(data.estado) ? (
+              <TouchableOpacity
+                onPress={cambiarVisibilidad}
+                disabled={visibilidadEnviando}
+                className="mt-3 min-h-12 items-center justify-center rounded-2xl border border-[#fb8500]">
+                {visibilidadEnviando ? (
+                  <ActivityIndicator size="small" color="#fb8500" />
+                ) : (
+                  <Text className="font-semibold text-[#fb8500]">
+                    {data.visibilidad === 'desactivado'
+                      ? 'Reactivar reporte'
+                      : 'Desactivar reporte'}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            ) : null}
           </View>
         </View>
       </View>

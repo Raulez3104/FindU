@@ -24,6 +24,7 @@ export interface ReportePublico {
   tipo_reporte: 'perdido' | 'encontrado';
   estado: string;
   activo: boolean;
+  visibilidad?: 'activo' | 'archivado' | 'desactivado';
 }
 
 export interface ReportePropio extends ReportePublico {
@@ -32,6 +33,12 @@ export interface ReportePropio extends ReportePublico {
 }
 
 export type Reporte = ReportePropio;
+
+export function esEstadoOperativoElegible(estado: string | null | undefined): boolean {
+  if (typeof estado !== 'string') return false;
+  const estadoNormalizado = estado.trim().toLowerCase();
+  return estadoNormalizado === 'perdido' || estadoNormalizado === 'encontrado';
+}
 
 export interface DatosAltaReporte {
   titulo: string;
@@ -79,6 +86,22 @@ export async function obtenerReportePropio(
 ): Promise<ReportePropio | undefined> {
   const reportes = await obtenerReportesUsuario(usuarioId);
   return reportes.find((reporte) => reporte.id === reporteId);
+}
+
+export async function desactivarReporte(id: number) {
+  const { data } = await api.post<{ cambiado: boolean; id: number; visibilidad?: string }>(
+    `/reportes/${id}/desactivacion`,
+    {}
+  );
+  return data;
+}
+
+export async function reactivarReporte(id: number) {
+  const { data } = await api.post<{ cambiado: boolean; id: number; visibilidad?: string }>(
+    `/reportes/${id}/reactivacion`,
+    {}
+  );
+  return data;
 }
 
 export async function crearReporte(

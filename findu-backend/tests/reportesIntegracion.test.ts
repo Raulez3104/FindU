@@ -293,7 +293,7 @@ describe('T8: estadísticas HTTP con PostgreSQL real', () => {
         await cambiarEstadoReporte({ reporteId: id, estado: 'en_servicios', administradorId: fila.admin });
         if (i >= 3) await cambiarEstadoReporte({ reporteId: id, estado: estados[i], administradorId: fila.admin });
       }
-      await client.query("UPDATE reportes SET activo = $1, fecha_creacion = '2020-02-03 12:00:00' WHERE id = $2", [i % 2 === 0, id]);
+      await client.query("UPDATE reportes SET activo = $1, visibilidad = $2, fecha_creacion = '2020-02-03 12:00:00' WHERE id = $3", [i % 2 === 0, i % 2 === 0 ? 'activo' : 'archivado', id]);
     }
     // La inactividad actual del catálogo no borra sus estadísticas históricas.
     await client.query('UPDATE ubicaciones SET activo = FALSE WHERE id = $1', [fila.ubicacion.id]);
@@ -316,7 +316,7 @@ describe('T8: estadísticas HTTP con PostgreSQL real', () => {
       const entrada = alta(fila);
       entrada.datos.ubicacion_id = ubicacionId;
       const { id } = await crearReporte(entrada, opciones);
-      await client.query("UPDATE reportes SET fecha_creacion = TIMESTAMP '2019-01-01 12:00:00' + $1 * INTERVAL '1 day', activo = $2 WHERE id = $3", [i, i % 2 === 0, id]);
+      await client.query("UPDATE reportes SET fecha_creacion = TIMESTAMP '2019-01-01 12:00:00' + $1 * INTERVAL '1 day', activo = $2, visibilidad = $3 WHERE id = $4", [i, i % 2 === 0, i % 2 === 0 ? 'activo' : 'archivado', id]);
     }
     const respuesta = (await request(app).get('/reportes/stats').expect(200)).body as ResultadoEstadistica;
     expect(respuesta).toEqual(await esperadoDesdeFilas(client));
@@ -497,15 +497,16 @@ describe('T6: lecturas HTTP con PostgreSQL real', () => {
       ubicacion_otro: libre ? 'Patio fuera del catálogo' : null,
       imagen: 'foto-temporal.jpg', imageUrl: 'http://findu.example/uploads/foto-temporal.jpg',
       tipo_reporte: tipo === 'admin' ? 'encontrado' : 'perdido',
-      estado: tipo === 'admin' ? 'En servicios' : 'Perdido', activo: true,
+       estado: tipo === 'admin' ? 'En servicios' : 'Perdido', activo: true,
+       ...(consulta === 'perfil' ? { visibilidad: 'activo' } : {}),
     });
   }, 1));
 
   test('público solo TRUE; perfil incluye archivados y no incluye otros autores', () => conDatos(async (fila, client) => {
     const ids: number[] = [];
     for (let i = 0; i < 4; i++) ids.push((await crearReporte(alta(fila), opciones)).id);
-    await client.query('UPDATE reportes SET activo = FALSE WHERE id = $1', [ids[1]]);
-    await client.query('UPDATE reportes SET activo = NULL WHERE id = $1', [ids[2]]);
+    await client.query("UPDATE reportes SET activo = FALSE, visibilidad = 'archivado' WHERE id = $1", [ids[1]]);
+    await client.query("UPDATE reportes SET activo = FALSE, visibilidad = 'desactivado' WHERE id = $1", [ids[2]]);
     // Otro usuario temporal sin añadir fixtures persistentes ni depender de semillas.
     const otro = randomInt(1000000000, 2000000000);
     await client.query('INSERT INTO usuarios (id, nombre, correo) VALUES ($1, $2, $3)', [otro, `${fila.marca}-otro`, `${fila.marca}-otro@example.invalid`]);

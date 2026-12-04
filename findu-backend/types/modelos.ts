@@ -12,6 +12,8 @@ export type EstadoReporte =
   | 'en_servicios'
   | 'devuelto'
   | 'donado';
+export type VisibilidadReporte = 'activo' | 'archivado' | 'desactivado';
+export type VisibilidadPreviaArchivo = 'activo' | 'desactivado';
 export type EstadoPresentado =
   | 'Perdido'
   | 'Encontrado'
@@ -83,6 +85,47 @@ export interface ConfiguracionJwt {
 export interface ConfiguracionGoogle {
   readonly audiencias: readonly string[];
   readonly dominioInstitucional: string;
+}
+
+export interface PayloadDonacion {
+  readonly destinatario: string;
+  readonly fecha_entrega: string;
+  readonly reporte_ids: number[];
+  readonly idempotencia_clave: string;
+}
+
+export interface ProcesoDonacion {
+  readonly id: number;
+  readonly destinatario: string;
+  readonly fecha_entrega: string;
+  readonly fecha_creacion: string;
+  readonly responsable_nombre: string;
+  readonly cantidad_objetos: number;
+}
+
+export interface ObjetoDonado {
+  readonly id: number;
+  readonly titulo: string;
+  readonly categoria: string | null;
+  readonly ubicacion: string | null;
+  readonly campus: string | null;
+  readonly fecha_incidente: string;
+  readonly imagen: string | null;
+}
+
+export interface DetalleProcesoDonacion extends ProcesoDonacion {
+  readonly objetos: ObjetoDonado[];
+}
+
+export interface ElegibleDonacion {
+  readonly id: number;
+  readonly titulo: string;
+  readonly categoria: string | null;
+  readonly ubicacion: string | null;
+  readonly campus: string | null;
+  readonly fecha_incidente: string;
+  readonly imagen: string | null;
+  readonly reclamos_pendientes: number;
 }
 
 export interface ErrorConEstado extends Error {
@@ -159,6 +202,8 @@ export type FilaReporte = {
   readonly tipo_reporte: TipoReporte;
   readonly estado: EstadoReporte;
   readonly activo: boolean | null;
+  readonly visibilidad?: VisibilidadReporte | null;
+  readonly visibilidad_previa_archivo?: VisibilidadPreviaArchivo | null;
 };
 
 export type ReportePresentado = Omit<FilaReporte, 'estado'> & {
@@ -283,6 +328,10 @@ export interface VerificacionDevolucionA10 {
   readonly referencia_comprobante: string;
   readonly observacion?: string;
   readonly usuario_id?: number;
+  readonly sin_contraparte?: boolean | null;
+  readonly motivo_sin_contraparte?: string | null;
+  readonly reporte_perdido_id?: number | null;
+  readonly reclamo_id?: number | null;
 }
 
 export interface DatosEdicionReporte {
@@ -307,6 +356,7 @@ export interface ResultadoMutacionReporte {
   readonly id: number;
   readonly estado?: EstadoPresentado;
   readonly activo?: boolean;
+  readonly visibilidad?: VisibilidadReporte;
   readonly nota?: string;
 }
 
@@ -321,7 +371,7 @@ export interface FilaTrazaHistorial {
   readonly valor_anterior: string | null;
   readonly valor_nuevo: string | null;
   readonly realizado_por: number;
-  readonly tipo_realizado_por: TipoAutor;
+  readonly tipo_realizado_por: TipoAutor | 'sistema';
   readonly realizado_por_nombre: string;
   readonly fecha: string;
 }
@@ -347,6 +397,7 @@ export interface CandidatoCierreReporte {
   readonly fecha: string;
   readonly campus: string;
   readonly ubicacion: string | null;
+  readonly imagen: string | null;
   readonly archivado: boolean;
   readonly usado: boolean;
 }

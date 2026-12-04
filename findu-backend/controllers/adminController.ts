@@ -2,7 +2,10 @@ import type { NextFunction, Request, Response } from 'express';
 
 import * as adminService from '../services/adminService';
 import * as reportService from '../services/reportService';
+import * as userService from '../services/userService';
 import * as servicioOperaciones from '../services/servicioOperacionesReportes';
+import * as donacionService from '../services/donacionService';
+import { generarPdfDonaciones } from '../services/donacionPdfService';
 
 async function login(req: Request, res: Response, next: NextFunction) {
   const { correo, contrasena } = (req.body || {}) as {
@@ -146,6 +149,23 @@ async function devolverReporte(
   }
 }
 
+async function devolverReporteIntegrado(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const resultado = await servicioOperaciones.ejecutarDevolucionIntegrada({
+      id: Number(req.params.id),
+      actor: req.administrador!,
+      payload: req.body,
+    });
+    return res.status(200).json(resultado);
+  } catch (error) {
+    return next(error);
+  }
+}
+
 async function cerrarReportePerdido(
   req: Request,
   res: Response,
@@ -280,19 +300,167 @@ async function obtenerCandidatosCierre(
   }
 }
 
+async function obtenerCandidatosDevolucion(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const candidatos = await servicioOperaciones.consultarCandidatosDevolucion(
+      Number(req.params.id),
+      req.query,
+    );
+    return res.status(200).json(candidatos);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function sugerirReceptores(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const limiteTexto = typeof req.query.limite === 'string' ? req.query.limite : '10';
+    const limite = Number(limiteTexto);
+    if (
+      q.length < 2 ||
+      q.length > 60 ||
+      !/^\d+$/.test(limiteTexto) ||
+      !Number.isSafeInteger(limite) ||
+      limite < 1 ||
+      limite > 10
+    ) {
+      throw Object.assign(new Error('Parámetros de sugerencias inválidos'), {
+        status: 400,
+      });
+    }
+    const receptores = await userService.buscarReceptoresSugeridos(
+      Number(req.params.id),
+      q,
+      limite,
+    );
+    return res.status(200).json({ receptores });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function listarElegiblesDonacion(
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    return res.status(200).json(await donacionService.listarElegiblesDonacion());
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function listarProcesosDonacion(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const claves = Object.keys(req.query);
+    if (claves.some((clave) => !['desde', 'hasta'].includes(clave))) {
+      throw Object.assign(new Error('Parámetros de donación inválidos'), { status: 400 });
+    }
+    if ((req.query.desde === undefined) !== (req.query.hasta === undefined)) {
+      throw Object.assign(new Error('Periodo de donación inválido'), { status: 400 });
+    }
+    const procesos = await donacionService.listarProcesosDonacion(
+      req.query.desde,
+      req.query.hasta,
+    );
+    return res.status(200).json(procesos);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function obtenerDetalleProcesoDonacion(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const proceso = await donacionService.obtenerDetalleProcesoDonacion(req.params.id);
+    if (!proceso) return res.status(404).json({ message: 'Proceso no encontrado' });
+    return res.status(200).json(proceso);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function crearProcesoDonacion(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const resultado = await donacionService.crearProcesoDonacion(
+      { id: req.administrador!.id },
+      req.body,
+    );
+    return res.status(200).json(resultado);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function exportarDonacionesPdf(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    if (
+      Object.keys(req.query).some((clave) => !['desde', 'hasta'].includes(clave)) ||
+      typeof req.query.desde !== 'string' ||
+      typeof req.query.hasta !== 'string'
+    ) {
+      throw Object.assign(new Error('Periodo de donación inválido'), { status: 400 });
+    }
+    const pdf = await generarPdfDonaciones(req.query.desde, req.query.hasta);
+    res.status(200);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': 'attachment; filename="donaciones-periodo.pdf"',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.send(pdf);
+  } catch (error) {
+    return next(error);
+  }
+}
+
 export {
   archivarReporte,
   cerrarReportePerdido,
   crearReporte,
   devolverReporte,
+  devolverReporteIntegrado,
   donarReporte,
   editarReporte,
   login,
   obtenerCandidatosCierre,
+  obtenerCandidatosDevolucion,
+  sugerirReceptores,
   obtenerEstadisticas,
   obtenerReportePorId,
   obtenerReportes,
   obtenerTrazaReporte,
+  listarElegiblesDonacion,
+  listarProcesosDonacion,
+  obtenerDetalleProcesoDonacion,
+  crearProcesoDonacion,
+  exportarDonacionesPdf,
   reactivarReporte,
   recepcionarReporte,
 };

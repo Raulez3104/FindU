@@ -5,6 +5,7 @@ import { cargarConfiguracionAi, type ConfiguracionAi } from '../config/ai';
 import {
   construirTextoEmbedding,
   generarEmbedding,
+  normalizarEmbeddingPersistido,
   persistirEmbedding,
 } from './embeddingService';
 import { crearNotificacionCoincidencia } from './notificationService';
@@ -15,12 +16,19 @@ interface ReporteProcesable {
   readonly descripcion: string;
   readonly categoria_nombre: string | null;
   readonly tipo_reporte: 'perdido' | 'encontrado';
+  readonly activo: boolean;
+  readonly visibilidad: string | null;
 }
 
 interface DependenciasProcesamiento {
   readonly generar?: typeof generarEmbedding;
   readonly advertir?: (mensaje: string) => void;
   readonly configuracion?: Readonly<ConfiguracionAi>;
+  readonly reutilizarEmbeddingExistente?: boolean;
+}
+
+export interface OpcionesProcesamientoReporte {
+  readonly reutilizarEmbeddingExistente?: boolean;
 }
 
 interface AccesoQuery {
@@ -40,9 +48,9 @@ function vectorPg(vector: readonly number[]): string {
 }
 
 function esElegible(
-  reporte: { tipo_reporte: string; estado: string; activo: boolean },
+  reporte: { tipo_reporte: string; estado: string; activo: boolean; visibilidad?: string | null },
 ): boolean {
-  if (!reporte.activo) return false;
+  if (!reporte.activo || reporte.visibilidad === 'desactivado' || reporte.visibilidad === 'archivado') return false;
   return reporte.tipo_reporte === 'perdido'
     ? reporte.estado === 'perdido'
     : reporte.tipo_reporte === 'encontrado' &&
@@ -55,7 +63,7 @@ export async function guardarCoincidenciaSegura(
 ): Promise<0 | 1 | null> {
   const ids = [candidata.origenId, candidata.candidatoId].sort((a, b) => a - b);
   const bloqueados = await client.query(
-    `SELECT id, usuario_id, tipo_reporte, estado, activo
+     `SELECT id, usuario_id, tipo_reporte, estado, activo, visibilidad
      FROM reportes WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE`,
     [ids],
   );
@@ -124,6 +132,7 @@ export async function procesarReporte(
     generar = generarEmbedding,
     advertir = advertirPorDefecto,
     configuracion = cargarConfiguracionAi(),
+    reutilizarEmbeddingExistente = false,
   }: DependenciasProcesamiento = {},
 ): Promise<void> {
   if (!configuracion.habilitado) {
@@ -131,10 +140,11 @@ export async function procesarReporte(
     return;
   }
   const resultado = await pool.query<ReporteProcesable>(
-    `SELECT r.id, r.titulo, r.descripcion, r.tipo_reporte, c.nombre AS categoria_nombre
+     `SELECT r.id, r.titulo, r.descripcion, r.tipo_reporte, r.activo, r.visibilidad,
+             c.nombre AS categoria_nombre
      FROM reportes r
      LEFT JOIN categorias c ON c.id = r.categoria_id
-     WHERE r.id = $1`,
+      WHERE r.id = $1 AND r.activo = TRUE AND r.visibilidad = 'activo'`,
     [reporteId],
   );
   const reporte = resultado.rows[0];
@@ -148,8 +158,27 @@ export async function procesarReporte(
     advertir(`Procesamiento omitido para reporte ${reporteId}: categoría sin etiqueta legible`);
     return;
   }
-  const vector = await generar(texto, { configuracion });
-  await persistirEmbedding(reporteId, vector);
+   let vector: number[] | null = null;
+   if (reutilizarEmbeddingExistente) {
+     const embeddingExistente = await pool.query<{
+       incrustacion_texto: unknown;
+     }>(
+       `SELECT incrustacion_texto
+        FROM reporte_embeddings
+        WHERE reporte_id = $1
+          AND modelo_utilizado = $2
+          AND incrustacion_texto IS NOT NULL
+          AND vector_dims(incrustacion_texto) = $3`,
+       [reporteId, configuracion.modelo, configuracion.dimension],
+     );
+     vector = normalizarEmbeddingPersistido(
+       embeddingExistente.rows[0]?.incrustacion_texto,
+     );
+   }
+   if (vector === null) {
+     vector = await generar(texto, { configuracion });
+     await persistirEmbedding(reporteId, vector);
+   }
   const estadoOrigen = reporte.tipo_reporte === 'perdido'
     ? "r.estado = 'perdido'"
     : "r.estado IN ('encontrado', 'en_servicios')";
@@ -163,13 +192,15 @@ export async function procesarReporte(
      FROM reportes r
      JOIN reporte_embeddings e ON e.reporte_id = r.id
      WHERE r.id <> $1
-       AND r.activo = TRUE
+        AND r.activo = TRUE AND r.visibilidad = 'activo'
        AND r.tipo_reporte = $3
        AND ${estadoOpuesto}
        AND 1 - (e.incrustacion_texto <=> $2::vector) >= $4
        AND EXISTS (
          SELECT 1 FROM reportes origen
-         WHERE origen.id = $1 AND origen.activo = TRUE AND ${estadoOrigen.replaceAll('r.', 'origen.')}
+          WHERE origen.id = $1 AND origen.activo = TRUE
+            AND origen.visibilidad = 'activo'
+            AND ${estadoOrigen.replaceAll('r.', 'origen.')}
        )
      ORDER BY similitud DESC, r.id ASC`,
     [reporteId, vectorPg(vector), tipoOpuesto, configuracion.umbral],
@@ -198,10 +229,11 @@ export async function expirarCoincidenciasPendientes(
 
 export function programarProcesamientoReporte(
   reporteId: number,
+  opciones: OpcionesProcesamientoReporte = {},
   ejecutar: typeof procesarReporte = procesarReporte,
   advertir: (mensaje: string) => void = advertirPorDefecto,
 ): void {
   void Promise.resolve()
-    .then(() => ejecutar(reporteId))
+    .then(() => ejecutar(reporteId, opciones))
     .catch(() => advertir(`Falló el procesamiento semántico del reporte ${reporteId}`));
 }

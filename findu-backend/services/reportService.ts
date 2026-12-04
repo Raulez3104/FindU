@@ -3,7 +3,11 @@ import type { PoolClient } from 'pg';
 
 import pool = require('../config/database');
 import * as contrato from './reportContract';
-import { programarProcesamientoReporte } from './matchingService';
+import {
+  expirarCoincidenciasPendientes,
+  programarProcesamientoReporte,
+} from './matchingService';
+import type { OpcionesProcesamientoReporte } from './matchingService';
 import type {
   ActorAutenticado,
   AltaReporteResuelta,
@@ -19,6 +23,7 @@ import type {
   FilaSerieUbicacion,
   FilaTotalesReportes,
   RolAdministrativo,
+  VisibilidadReporte,
 } from '../types/modelos';
 
 interface EntradaAltaReporte {
@@ -32,7 +37,10 @@ interface EntradaAltaReporte {
 
 interface OpcionesFecha {
   readonly hoy?: string;
-  readonly programarProcesamiento?: typeof programarProcesamientoReporte;
+  readonly programarProcesamiento?: (
+    reporteId: number,
+    opciones?: OpcionesProcesamientoReporte,
+  ) => void;
 }
 
 interface CambioEstadoReporte {
@@ -136,15 +144,16 @@ async function crearReporte(
   const resultadoCreado = await conTransaccion(async (client) => {
     const resultado = await client.query<FilaId>(`
       INSERT INTO reportes (usuario_id, administrador_id, titulo, descripcion, categoria_id,
-        campus, ubicacion_id, ubicacion_otro, contacto, tipo_reporte, estado, imagen, fecha_incidente)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        campus, ubicacion_id, ubicacion_otro, contacto, tipo_reporte, estado, imagen,
+        fecha_incidente, visibilidad)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
       RETURNING id
     `, [
       alta.autor.tipo === 'usuario' ? alta.autor.id : null,
       alta.autor.tipo === 'admin' ? alta.autor.id : null,
       alta.titulo, alta.descripcion, alta.categoria_id, alta.campus,
       alta.ubicacion_id, alta.ubicacion_otro, alta.contacto, alta.tipo_reporte,
-      alta.estado, alta.imagen, alta.fecha_incidente,
+       alta.estado, alta.imagen, alta.fecha_incidente, 'activo',
     ]);
     const id = resultado.rows[0].id;
     await client.query(`
@@ -173,7 +182,7 @@ const columnasPublicas = `
     r.titulo, r.descripcion,
     r.categoria_id, c.nombre AS categoria_nombre,
     TO_CHAR(r.fecha_incidente, 'YYYY-MM-DD') AS fecha_incidente,
-    TO_CHAR(r.fecha_creacion, 'YYYY-MM-DD HH24:MI') AS fecha,
+     TO_CHAR(r.fecha_creacion AT TIME ZONE 'America/La_Paz', 'YYYY-MM-DD HH24:MI') AS fecha,
     r.campus, r.ubicacion_id, b.nombre AS ubicacion_nombre, r.ubicacion_otro,
     r.imagen, r.tipo_reporte, r.estado, r.activo
 `;
@@ -184,9 +193,9 @@ const columnasPrivadas = `
     a.nombre AS administrador_nombre, r.titulo, r.descripcion, r.contacto,
     r.categoria_id, c.nombre AS categoria_nombre,
     TO_CHAR(r.fecha_incidente, 'YYYY-MM-DD') AS fecha_incidente,
-    TO_CHAR(r.fecha_creacion, 'YYYY-MM-DD HH24:MI') AS fecha,
+     TO_CHAR(r.fecha_creacion AT TIME ZONE 'America/La_Paz', 'YYYY-MM-DD HH24:MI') AS fecha,
     r.campus, r.ubicacion_id, b.nombre AS ubicacion_nombre, r.ubicacion_otro,
-    r.imagen, r.tipo_reporte, r.estado, r.activo
+    r.imagen, r.tipo_reporte, r.estado, r.activo, r.visibilidad
 `;
 const desdeReporte = `
   FROM reportes r
@@ -247,7 +256,10 @@ async function obtenerReportesPorUsuario(
 
 async function obtenerPorId(id: unknown) {
   if (!/^\d+$/.test(String(id)) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0) return undefined;
-  const reportes = await consultarReportes('WHERE r.id = $1', [id]);
+  const reportes = await consultarReportes(
+    "WHERE r.id = $1 AND r.visibilidad IS DISTINCT FROM 'desactivado'",
+    [id],
+  );
   return reportes[0];
 }
 
@@ -255,6 +267,82 @@ async function obtenerPorIdAdministrativo(id: unknown) {
   if (!/^\d+$/.test(String(id)) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0) return undefined;
   const reportes = await consultarReportes('WHERE r.id = $1', [id], true);
   return reportes[0];
+}
+
+interface EntradaCambioVisibilidad {
+  readonly reporteId: unknown;
+  readonly actorId: unknown;
+  readonly accion: 'desactivar' | 'reactivar';
+}
+
+async function cambiarVisibilidadPropia({
+  reporteId,
+  actorId,
+  accion,
+}: EntradaCambioVisibilidad) {
+  if (!/^\d+$/.test(String(reporteId)) || !/^\d+$/.test(String(actorId))) {
+    throw Object.assign(new Error('Reporte no encontrado'), { status: 404 });
+  }
+  const id = Number(reporteId);
+  const usuarioId = Number(actorId);
+  const resultado = await conTransaccion(async (client) => {
+    const bloqueado = await client.query<{
+      id: number;
+      usuario_id: number | null;
+      estado: EstadoReporte;
+      activo: boolean | null;
+      visibilidad: VisibilidadReporte | null;
+    }>(
+     `SELECT id, usuario_id, estado, activo, visibilidad, visibilidad_previa_archivo
+       FROM reportes WHERE id = $1 FOR UPDATE`,
+      [id],
+    );
+    const reporte = bloqueado.rows[0];
+    if (!reporte) throw Object.assign(new Error('Reporte no encontrado'), { status: 404 });
+    if (reporte.usuario_id !== usuarioId) {
+      throw Object.assign(new Error('No puede operar sobre este reporte'), { status: 403 });
+    }
+    const visibilidad = reporte.visibilidad ??
+      (reporte.activo === false ? 'archivado' : 'activo');
+    const decision = contrato.decidirTransicionVisibilidadEstudiante({
+      accion,
+      visibilidad,
+      estado: reporte.estado,
+      propietarioId: reporte.usuario_id,
+      actorId: usuarioId,
+    });
+    if (decision.tipo === 'error') {
+      throw Object.assign(
+        new Error(accion === 'reactivar'
+          ? 'El reporte no puede ser reactivado'
+          : 'El reporte no puede ser desactivado'),
+        { status: decision.status },
+      );
+    }
+    if (decision.tipo === 'sin_efecto') return decision;
+
+    await client.query(
+      `UPDATE reportes SET activo = $1, visibilidad = $2 WHERE id = $3`,
+      [decision.activo, decision.visibilidad, id],
+    );
+    await client.query(
+      `INSERT INTO historial
+       (reporte_id, accion, valor_anterior, valor_nuevo, realizado_por, tipo_realizado_por)
+       VALUES ($1, $2, $3, $4, $5, 'usuario')`,
+      [id, accion, visibilidad, decision.visibilidad, usuarioId],
+    );
+    if (accion === 'desactivar') {
+      await expirarCoincidenciasPendientes(id, client);
+    }
+    return { tipo: 'mutacion' as const, cambiado: true, id, visibilidad: decision.visibilidad, activo: decision.activo };
+  });
+
+  if (resultado.tipo === 'mutacion' && accion === 'reactivar') {
+    programarProcesamientoReporte(id, { reutilizarEmbeddingExistente: true });
+  }
+  return resultado.tipo === 'sin_efecto'
+    ? resultado
+    : { cambiado: true, id, activo: resultado.activo, visibilidad: resultado.visibilidad };
 }
 
 async function obtenerCoincidencias(reporteId: number, actor: ActorAutenticado) {
@@ -382,8 +470,10 @@ async function cambiarEstadoReporte({
 }
 
 async function actualizarActivoReporte(id: unknown, activo: unknown) {
-  const query = 'UPDATE reportes SET activo = $1 WHERE id = $2 RETURNING id';
-  const result = await pool.query<FilaId>(query, [activo, id]);
+  const esActivo = activo === true;
+  const visibilidad = esActivo ? 'activo' : 'archivado';
+  const query = 'UPDATE reportes SET activo = $1, visibilidad = $2 WHERE id = $3 RETURNING id';
+  const result = await pool.query<FilaId>(query, [esActivo, visibilidad, id]);
   if (result.rowCount === 0) throw { notFound: true };
   return { id, activo };
 }
@@ -398,6 +488,7 @@ export {
   obtenerPorId,
   obtenerPorIdAdministrativo,
   obtenerCoincidencias,
+  cambiarVisibilidadPropia,
   obtenerEstadisticas,
   cambiarEstadoReporte,
   actualizarActivoReporte,

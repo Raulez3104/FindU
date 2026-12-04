@@ -8,6 +8,7 @@ import {
   expirarCoincidenciasPendientes,
   guardarCoincidenciaSegura,
   procesarReporte,
+  programarProcesamientoReporte,
 } from '../services/matchingService';
 import { cargarConfiguracionAi } from '../config/ai';
 
@@ -128,6 +129,73 @@ describe('matching semántico', () => {
       8,
       44,
     ]);
+    expect(pool.query.mock.calls[1][0]).toContain('INSERT INTO reporte_embeddings');
+  });
+
+  test('reactivación reutiliza un embedding compatible y no llama al proveedor', async () => {
+    const vector = `[${Array(1536).fill(0.2).join(',')}]`;
+    pool.query
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 8, titulo: 'Mochila', descripcion: 'Negra', categoria_nombre: 'Bolsos',
+          tipo_reporte: 'encontrado', activo: true, visibilidad: 'activo',
+        }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ incrustacion_texto: vector }],
+      })
+      .mockResolvedValueOnce({ rows: [] });
+    const generar = jest.fn();
+
+    await procesarReporte(8, {
+      generar,
+      reutilizarEmbeddingExistente: true,
+      configuracion: cargarConfiguracionAi({ GEMINI_API_KEY: 'prueba' }),
+    });
+
+    expect(generar).not.toHaveBeenCalled();
+    expect(pool.query.mock.calls[1][0]).toContain('vector_dims');
+    expect(pool.query.mock.calls[1][1]).toEqual([8, 'gemini-embedding-001', 1536]);
+    expect(pool.query.mock.calls.some(([sql]) => /INSERT INTO reporte_embeddings/i.test(String(sql))))
+      .toBe(false);
+  });
+
+  test('reactivación genera y persiste solo cuando falta un embedding compatible', async () => {
+    pool.query
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 8, titulo: 'Mochila', descripcion: 'Negra', categoria_nombre: 'Bolsos',
+          tipo_reporte: 'encontrado', activo: true, visibilidad: 'activo',
+        }],
+      })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ rows: [] });
+    const generar = jest.fn().mockResolvedValue(Array(1536).fill(0.2));
+
+    await procesarReporte(8, {
+      generar,
+      reutilizarEmbeddingExistente: true,
+      configuracion: cargarConfiguracionAi({ GEMINI_API_KEY: 'prueba' }),
+    });
+
+    expect(generar).toHaveBeenCalledTimes(1);
+    expect(pool.query.mock.calls[2][0]).toContain('INSERT INTO reporte_embeddings');
+  });
+
+  test('el procesamiento post-commit propaga la opción exclusiva de reactivación', async () => {
+    const ejecutar = jest.fn().mockResolvedValue(undefined);
+    programarProcesamientoReporte(
+      8,
+      { reutilizarEmbeddingExistente: true },
+      ejecutar,
+      jest.fn(),
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(ejecutar).toHaveBeenCalledWith(8, {
+      reutilizarEmbeddingExistente: true,
+    });
   });
 
   test('reprocesa solo una pareja pendiente sin crear otro aviso', async () => {

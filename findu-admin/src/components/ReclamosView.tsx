@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AlertCircle, Check, ChevronRight, ClipboardCheck, RefreshCw, X } from 'lucide-react';
 import { ErrorApi } from '../services/api';
 import { listarReclamos, resolverReclamo } from '../services/reclamoService';
@@ -12,7 +13,86 @@ interface ReclamosViewProps {
   admin: Administrador;
 }
 
-type Resolucion = 'aprobado' | 'rechazado';
+type Resolucion = 'rechazado';
+
+/*
+const LegacyModalDevolucionReclamo: React.FC<{
+  readonly reclamo: ReclamoAdministrativo;
+  readonly onClose: () => void;
+  readonly onConfirm: (datos: DatosDevolucionReporte) => Promise<void>;
+}> = ({ reclamo, onClose, onConfirm }) => {
+  const [nombre, setNombre] = useState('');
+  const [comprobante, setComprobante] = useState('');
+  const [perdido, setPerdido] = useState('');
+  const [motivo, setMotivo] = useState('');
+  const [sinEnlace, setSinEnlace] = useState(false);
+  const [busqueda, setBusqueda] = useState('');
+  const [candidatos, setCandidatos] = useState<readonly { id: number; titulo: string }[]>([]);
+  const [errorLocal, setErrorLocal] = useState<string | null>(null);
+  const [enviando, setEnviando] = useState(false);
+
+  useEffect(() => {
+    void obtenerCandidatosDevolucion(reclamo.reporte.id, { reclamoId: reclamo.id, q: busqueda })
+      .then((respuesta) => setCandidatos(respuesta.candidatos))
+      .catch(() => setErrorLocal('No fue posible cargar los reportes perdidos elegibles.'));
+  }, [busqueda, reclamo.id, reclamo.reporte.id]);
+
+  const confirmar = async () => {
+    if (enviando) return;
+    if (!nombre.trim() || !comprobante.trim() || (!sinEnlace && !perdido) ||
+        (sinEnlace && !motivo.trim())) {
+      setErrorLocal('Completa A10 y selecciona una contraparte o un motivo.');
+      return;
+    }
+    setEnviando(true);
+    setErrorLocal(null);
+    try {
+      await onConfirm({
+        nombre_receptor: nombre.trim(),
+        referencia_comprobante: comprobante.trim(),
+        reclamo_id: reclamo.id,
+        ...(sinEnlace
+          ? { sin_contraparte: true, motivo_sin_contraparte: motivo.trim() }
+          : { reporte_perdido_id: Number(perdido) }),
+      });
+    } catch (fallo) {
+      setErrorLocal(fallo instanceof Error ? fallo.message : 'No fue posible confirmar la devolución.');
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4">
+      <div role="dialog" aria-modal="true" className="w-full max-w-lg rounded-panel bg-paper p-6 shadow-2xl">
+        <h2 className="text-xl font-extrabold text-text-main">Confirmación única de entrega</h2>
+        <p className="mt-2 text-sm text-text-muted">
+          Reclamo #{reclamo.id} — {reclamo.reclamante.nombre}. La aprobación se registra junto con la entrega.
+        </p>
+        {errorLocal && <p role="alert" className="mt-3 rounded-btn bg-danger-soft p-3 text-sm text-danger">{errorLocal}</p>}
+        <div className="mt-4 space-y-3">
+          <input aria-label="Nombre del receptor" placeholder="Nombre del receptor *" value={nombre} onChange={(e) => setNombre(e.target.value)} disabled={enviando} className="min-h-11 w-full rounded-xl border border-border-ui px-3" />
+          <input aria-label="Referencia del comprobante" placeholder="Referencia del comprobante *" value={comprobante} onChange={(e) => setComprobante(e.target.value)} disabled={enviando} className="min-h-11 w-full rounded-xl border border-border-ui px-3" />
+          <input aria-label="Buscar contraparte por título o ID" placeholder="Título o ID de contraparte" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} disabled={enviando} className="min-h-11 w-full rounded-xl border border-border-ui px-3" />
+          <select aria-label="Reporte perdido contraparte" value={sinEnlace ? '' : perdido} onChange={(e) => { setPerdido(e.target.value); setSinEnlace(false); }} disabled={enviando || sinEnlace} className="min-h-11 w-full rounded-xl border border-border-ui px-3">
+            <option value="">Selecciona reporte perdido</option>
+            {candidatos.map((candidato) => <option key={candidato.id} value={candidato.id}>#{candidato.id} — {candidato.titulo}</option>)}
+          </select>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={sinEnlace} onChange={(e) => { setSinEnlace(e.target.checked); setPerdido(''); }} disabled={enviando} />
+            Cerrar sin enlace
+          </label>
+          {sinEnlace && <textarea aria-label="Motivo de cierre sin enlace" placeholder="Motivo obligatorio *" value={motivo} onChange={(e) => setMotivo(e.target.value)} disabled={enviando} className="min-h-20 w-full rounded-xl border border-border-ui p-3" />}
+        </div>
+        <div className="mt-6 flex justify-end gap-3">
+          <button type="button" onClick={onClose} disabled={enviando} className="min-h-11 rounded-full border border-ink px-5 font-bold">Cancelar</button>
+          <button type="button" onClick={() => void confirmar()} disabled={enviando} className="min-h-11 rounded-full bg-brand px-5 font-bold text-ink">{enviando ? 'Guardando…' : 'Confirmar entrega'}</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+*/
 
 const etiquetas: Record<EstadoReclamo, string> = {
   pendiente: 'Pendiente',
@@ -36,6 +116,7 @@ function fechaVisible(fecha: string) {
 }
 
 const ReclamosView: React.FC<ReclamosViewProps> = ({ admin }) => {
+  const navigate = useNavigate();
   const [estado, setEstado] = useState<EstadoReclamo>('pendiente');
   const [reclamos, setReclamos] = useState<readonly ReclamoAdministrativo[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
@@ -116,7 +197,7 @@ const ReclamosView: React.FC<ReclamosViewProps> = ({ admin }) => {
     setError(null);
     setAviso(null);
     try {
-      const respuesta = await resolverReclamo(reclamo.id, estadoNuevo);
+      const respuesta = await resolverReclamo(reclamo.id, 'rechazado');
       setAviso(
         respuesta.cambiado
           ? `Reclamo ${etiquetas[estadoNuevo].toLowerCase()} correctamente.`
@@ -145,11 +226,11 @@ const ReclamosView: React.FC<ReclamosViewProps> = ({ admin }) => {
         <button
           type="button"
           disabled={resolviendoId !== null}
-          onClick={() => setConfirmacion({ reclamo, estado: 'aprobado' })}
+          onClick={() => navigate(`/reportes/${reclamo.reporte.id}?reclamoId=${reclamo.id}`)}
           className="inline-flex min-h-11 items-center gap-2 rounded-full bg-brand px-4 py-2 text-sm font-bold text-ink disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Check size={17} aria-hidden="true" />
-          Aprobar
+          Abrir entrega integrada
         </button>
         <button
           type="button"
@@ -259,6 +340,13 @@ const ReclamosView: React.FC<ReclamosViewProps> = ({ admin }) => {
                     <td className="px-4 py-4">
                       <p className="font-bold text-text-main">{reclamo.reporte.titulo}</p>
                       <p className="mt-1 text-xs text-text-muted">Reporte #{reclamo.reporte.id}</p>
+                      <span className="mt-1 inline-flex rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-bold text-gray-700">
+                        {reclamo.reporte.visibilidad === 'desactivado'
+                          ? 'Desactivado'
+                          : reclamo.reporte.visibilidad === 'archivado' || !reclamo.reporte.activo
+                            ? 'Archivado'
+                            : 'Activo'}
+                      </span>
                     </td>
                     <td className="px-4 py-4 text-sm text-text-main">
                       {reclamo.reclamante.nombre}
@@ -285,6 +373,9 @@ const ReclamosView: React.FC<ReclamosViewProps> = ({ admin }) => {
                   <div>
                     <h2 className="font-bold text-text-main">{reclamo.reporte.titulo}</h2>
                     <p className="mt-1 text-sm text-text-muted">{reclamo.reclamante.nombre}</p>
+                    <p className="mt-1 text-xs font-bold text-text-muted">
+                      {reclamo.reporte.visibilidad === 'desactivado' ? 'Desactivado' : 'Visible'}
+                    </p>
                   </div>
                   <span className={`rounded-full px-3 py-1 text-xs font-bold ${clasesEstado[reclamo.estado]}`}>
                     {etiquetas[reclamo.estado]}
@@ -331,7 +422,7 @@ const ReclamosView: React.FC<ReclamosViewProps> = ({ admin }) => {
             className="w-full max-w-md rounded-panel bg-paper p-6 shadow-2xl"
           >
             <h2 id="titulo-confirmacion-reclamo" className="text-xl font-extrabold text-text-main">
-              {confirmacion.estado === 'aprobado' ? 'Aprobar reclamo' : 'Rechazar reclamo'}
+              Rechazar reclamo
             </h2>
             <p className="mt-3 text-sm leading-6 text-text-muted">
               Confirma la resolución del reclamo sobre «{confirmacion.reclamo.reporte.titulo}».

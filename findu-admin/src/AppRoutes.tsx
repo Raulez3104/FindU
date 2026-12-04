@@ -4,6 +4,8 @@ import Login from './components/Login';
 import DashboardView from './components/DashboardView';
 import ObjectsView from './components/ObjectsView';
 import ReclamosView from './components/ReclamosView';
+import DetalleReporteView from './components/DetalleReporteView';
+import DonacionesView from './components/DonacionesView';
 import AplicacionLayout from './components/AplicacionLayout';
 import type { Administrador, SesionAdministrativa } from './types/api';
 import {
@@ -90,7 +92,18 @@ const AppRoutes: React.FC = () => {
         >
           <Route path="dashboard" element={<DashboardView />} />
           <Route path="reportes" element={<ObjectsView />} />
+          <Route path="reportes/:id" element={<DetalleReporteView />} />
           <Route path="reclamos" element={<ReclamosView admin={adminParaVistas!} />} />
+          <Route
+            path="donaciones"
+            element={
+              adminParaVistas?.rol === 'admin' ? (
+                <DonacionesView token={sesion!.token} />
+              ) : (
+                <Navigate to="/dashboard" replace />
+              )
+            }
+          />
           {/* La ruta cliente histórica se conserva como redirección interna no HTTP. */}
           <Route path="objects" element={<Navigate to="/reportes" replace />} />
           <Route path="" element={<Navigate to="dashboard" replace />} />

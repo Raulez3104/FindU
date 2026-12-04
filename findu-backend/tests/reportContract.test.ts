@@ -391,9 +391,14 @@ describe('T3: Verificación de devolución A10 (RF-9, RNF-21)', () => {
   test('acepta usuario_id en extremos INTEGER 1..2147483647', () => {
     expect(validarVerificacionDevolucion({ ...datosValidos, usuario_id: 1 }).usuario_id).toBe(1);
     expect(validarVerificacionDevolucion({ ...datosValidos, usuario_id: 2147483647 }).usuario_id).toBe(2147483647);
-    for (const invalido of [0, -1, 2147483648, '42', null, []]) {
+    for (const invalido of [0, -1, 2147483648, '42', []]) {
       esperar400(() => validarVerificacionDevolucion({ ...datosValidos, usuario_id: invalido }));
     }
+  });
+
+  test('normaliza usuario_id null u omitido como cuenta no seleccionada', () => {
+    expect(validarVerificacionDevolucion({ ...datosValidos, usuario_id: null })).toEqual(datosValidos);
+    expect(validarVerificacionDevolucion({ ...datosValidos, usuario_id: undefined })).toEqual(datosValidos);
   });
 
   test.each([
@@ -676,8 +681,12 @@ describe('T3: Función pura decidirOperacion (RF-8–RF-23, CF-1/3–5)', () => 
     const reactivacion = decidirOperacion({ operacion: 'reactivacion', reporte: archivado, actor: actorAdmin, payload: {} });
     expect(reactivacion.tipo).toBe('mutacion');
     if (reactivacion.tipo === 'mutacion') {
-      expect(reactivacion.cambios).toEqual({ activo: true });
-      expect(reactivacion.historial).toEqual([{ accion: 'reactivacion', valor_anterior: 'inactivo', valor_nuevo: 'activo' }]);
+      expect(reactivacion.cambios).toEqual({
+        activo: true,
+        visibilidad: 'activo',
+        visibilidad_previa_archivo: null,
+      });
+      expect(reactivacion.historial).toEqual([{ accion: 'reactivacion', valor_anterior: 'archivado', valor_nuevo: 'activo' }]);
       expect(reactivacion.auditoria).toEqual({ accion: 'reactivacion_reporte' });
     }
   });

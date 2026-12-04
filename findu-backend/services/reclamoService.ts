@@ -16,6 +16,7 @@ interface FilaReclamo {
   reporte_titulo?: string;
   reporte_estado?: string;
   reporte_activo?: boolean;
+  reporte_visibilidad?: string | null;
   reclamante_id?: number | string;
   reclamante_nombre?: string;
   hay_siguiente?: boolean;
@@ -23,6 +24,8 @@ interface FilaReclamo {
 
 interface ParametrosListado {
   readonly estado?: unknown;
+  readonly reporte_id?: unknown;
+  readonly incluir_aprobado?: unknown;
   readonly limite?: unknown;
   readonly cursor_id?: unknown;
   readonly [clave: string]: unknown;
@@ -109,6 +112,9 @@ function proyectarReclamoAdministrativo(fila: FilaReclamo) {
       titulo: String(fila.reporte_titulo),
       estado: String(fila.reporte_estado),
       activo: Boolean(fila.reporte_activo),
+        ...(fila.reporte_visibilidad !== undefined
+          ? { visibilidad: fila.reporte_visibilidad }
+          : {}),
     },
     reclamante: {
       id: Number(fila.reclamante_id),
@@ -133,7 +139,7 @@ async function crearReclamo(
     await client.query('BEGIN');
     transaccionAbierta = true;
     const reporteResultado = await client.query(
-      `SELECT id, tipo_reporte, estado, activo
+      `SELECT id, usuario_id, tipo_reporte, estado, activo, visibilidad
        FROM reportes
        WHERE id = $1
        FOR UPDATE`,
@@ -144,6 +150,9 @@ async function crearReclamo(
     }
 
     const reporte = reporteResultado.rows[0];
+    if (reporte.usuario_id !== null && Number(reporte.usuario_id) === usuarioId) {
+      throw errorConEstado('No puedes reclamar tu propio reporte', 403);
+    }
     const reclamosResultado = await client.query<FilaReclamo>(
       `SELECT id, reporte_id, usuario_id, COALESCE(estado, 'pendiente') AS estado,
               ${FECHA_NORMALIZADA} AS fecha_creacion,
@@ -170,6 +179,7 @@ async function crearReclamo(
     if (
       reporte.tipo_reporte !== 'encontrado' ||
       reporte.activo !== true ||
+      reporte.visibilidad !== 'activo' ||
       !['encontrado', 'en_servicios'].includes(String(reporte.estado)) ||
       reclamosResultado.rows.some(
         (fila) => estadoNormalizado(fila.estado) === 'aprobado',
@@ -234,7 +244,7 @@ async function obtenerReclamoPropio(
     throw errorConEstado('Parámetros de reclamo inválidos', 400);
   }
   const reporteResultado = await pool.query(
-    `SELECT id, tipo_reporte, estado, activo
+    `SELECT id, usuario_id, tipo_reporte, estado, activo, visibilidad
      FROM reportes WHERE id = $1`,
     [reporteId],
   );
@@ -253,6 +263,10 @@ async function obtenerReclamoPropio(
   if (reclamos.length > 0) {
     return { reclamos, reclamable: false, motivo_no_reclamable: null };
   }
+  if (reporteResultado.rows[0].usuario_id !== null &&
+      Number(reporteResultado.rows[0].usuario_id) === usuarioId) {
+    return { reclamos, reclamable: false, motivo_no_reclamable: null };
+  }
   const disponibilidad = await pool.query(
     `SELECT EXISTS (
        SELECT 1 FROM reclamos
@@ -269,6 +283,7 @@ async function obtenerReclamoPropio(
   const elegible =
     reporte.tipo_reporte === 'encontrado' &&
     reporte.activo === true &&
+    reporte.visibilidad === 'activo' &&
     ['encontrado', 'en_servicios'].includes(String(reporte.estado)) &&
     disponibilidad.rows[0]?.aprobado !== true &&
     cantidad < 10;
@@ -281,12 +296,30 @@ async function obtenerReclamoPropio(
 }
 
 function validarParametrosListado(parametros: ParametrosListado) {
-  const permitidos = new Set(['estado', 'limite', 'cursor_id']);
+  const permitidos = new Set(['estado', 'reporte_id', 'incluir_aprobado', 'limite', 'cursor_id']);
   if (Object.keys(parametros).some((clave) => !permitidos.has(clave))) {
     throw errorConEstado('Parámetros de reclamos inválidos', 400);
   }
-  const estado = parametros.estado === undefined ? 'pendiente' : parametros.estado;
-  if (typeof estado !== 'string' || !ESTADOS.has(estado as EstadoReclamo)) {
+  const reporteId = parametros.reporte_id === undefined
+    ? null
+    : enteroPositivo(parametros.reporte_id);
+  if (parametros.reporte_id !== undefined && reporteId === null) {
+    throw errorConEstado('Parámetros de reclamos inválidos', 400);
+  }
+  const incluirAprobado = parametros.incluir_aprobado === undefined
+    ? reporteId !== null
+    : parametros.incluir_aprobado === 'true' || parametros.incluir_aprobado === true;
+  if (parametros.incluir_aprobado !== undefined &&
+      parametros.incluir_aprobado !== 'true' &&
+      parametros.incluir_aprobado !== 'false' &&
+      parametros.incluir_aprobado !== true &&
+      parametros.incluir_aprobado !== false) {
+    throw errorConEstado('Parámetros de reclamos inválidos', 400);
+  }
+  const estado = parametros.estado === undefined
+    ? (reporteId !== null ? null : 'pendiente')
+    : parametros.estado;
+  if (estado !== null && (typeof estado !== 'string' || !ESTADOS.has(estado as EstadoReclamo))) {
     throw errorConEstado('Parámetros de reclamos inválidos', 400);
   }
   const limite =
@@ -296,31 +329,41 @@ function validarParametrosListado(parametros: ParametrosListado) {
   if (limite === null || limite > 50 || (parametros.cursor_id !== undefined && cursor === null)) {
     throw errorConEstado('Parámetros de reclamos inválidos', 400);
   }
-  return { estado: estado as EstadoReclamo, limite, cursor };
+  return { estado: estado as EstadoReclamo | null, reporteId, incluirAprobado, limite, cursor };
 }
 
 async function listarReclamosAdministrativos(parametros: ParametrosListado) {
-  const { estado, limite, cursor } = validarParametrosListado(parametros);
+  const { estado, reporteId, incluirAprobado, limite, cursor } = validarParametrosListado(parametros);
+  const estadoCondicion = estado === null
+    ? (incluirAprobado
+      ? `($1::text IS NULL AND COALESCE(r.estado, 'pendiente') IN ('pendiente', 'aprobado'))`
+      : `($1::text IS NULL AND COALESCE(r.estado, 'pendiente') = 'pendiente')`)
+    : `COALESCE(r.estado, 'pendiente') = $1::text`;
   const resultado = await pool.query<FilaReclamo>(
     `SELECT r.id, r.reporte_id, COALESCE(r.estado, 'pendiente') AS estado,
             COALESCE(r.fecha_creacion, TIMESTAMPTZ 'epoch') AS fecha_creacion,
             COALESCE(r.fecha_actualizacion, TIMESTAMPTZ 'epoch') AS fecha_actualizacion,
             rep.titulo AS reporte_titulo, rep.estado AS reporte_estado,
-            rep.activo AS reporte_activo, u.id AS reclamante_id,
-            u.nombre AS reclamante_nombre,
-            EXISTS (
-              SELECT 1 FROM reclamos posterior
-              WHERE COALESCE(posterior.estado, 'pendiente') = $1
-                AND posterior.id < r.id
-            ) AS hay_siguiente
+            rep.activo AS reporte_activo, rep.visibilidad AS reporte_visibilidad,
+             u.id AS reclamante_id,
+             u.nombre AS reclamante_nombre,
+             EXISTS (
+               SELECT 1 FROM reclamos posterior
+               WHERE ${estado === null
+                  ? "($1::text IS NULL AND COALESCE(posterior.estado, 'pendiente') IN ('pendiente', 'aprobado'))"
+                  : "COALESCE(posterior.estado, 'pendiente') = $1::text"}
+                 AND posterior.id < r.id
+                 ${reporteId === null ? '' : 'AND posterior.reporte_id = $3'}
+             ) AS hay_siguiente
      FROM reclamos r
      JOIN reportes rep ON rep.id = r.reporte_id
      JOIN usuarios u ON u.id = r.usuario_id
-     WHERE COALESCE(r.estado, 'pendiente') = $1
-       AND ($2::integer IS NULL OR r.id < $2)
-     ORDER BY r.id DESC
-     LIMIT $3`,
-    [estado, cursor, limite],
+      WHERE ${estadoCondicion}
+        AND ($2::integer IS NULL OR r.id < $2)
+        AND ($3::integer IS NULL OR r.reporte_id = $3)
+      ORDER BY r.id DESC
+      LIMIT $4`,
+     [estado, cursor, reporteId, limite],
   );
   const reclamos = resultado.rows.map(proyectarReclamoAdministrativo);
   const ultima = resultado.rows.at(-1);
@@ -342,7 +385,8 @@ async function consultarProyeccionAdministrativa(
             COALESCE(r.fecha_creacion, TIMESTAMPTZ 'epoch') AS fecha_creacion,
             COALESCE(r.fecha_actualizacion, TIMESTAMPTZ 'epoch') AS fecha_actualizacion,
             rep.titulo AS reporte_titulo, rep.estado AS reporte_estado,
-            rep.activo AS reporte_activo, u.id AS reclamante_id,
+            rep.activo AS reporte_activo, rep.visibilidad AS reporte_visibilidad,
+            u.id AS reclamante_id,
             u.nombre AS reclamante_nombre
      FROM reclamos r
      JOIN reportes rep ON rep.id = r.reporte_id
@@ -372,10 +416,13 @@ async function resolverReclamo(
       throw errorConEstado('Reclamo no encontrado', 404);
     }
     const reporteId = Number(referencia.rows[0].reporte_id);
-    await client.query(
-      `SELECT id FROM reportes WHERE id = $1 FOR UPDATE`,
+    const reporteBloqueado = await client.query<{ id: number; visibilidad: string | null }>(
+      `SELECT id, visibilidad FROM reportes WHERE id = $1 FOR UPDATE`,
       [reporteId],
     );
+    if (reporteBloqueado.rows[0]?.visibilidad === 'desactivado') {
+      throw errorConEstado('No se puede resolver un reclamo de un reporte desactivado', 409);
+    }
     const bloqueados = await client.query<FilaReclamo>(
       `SELECT id, reporte_id, usuario_id, COALESCE(estado, 'pendiente') AS estado
        FROM reclamos
@@ -396,15 +443,7 @@ async function resolverReclamo(
     const transicionPermitida =
       estadoAnterior === 'pendiente' &&
       (estadoNuevo === 'aprobado' || estadoNuevo === 'rechazado');
-    if (
-      !transicionPermitida ||
-      (estadoNuevo === 'aprobado' &&
-        bloqueados.rows.some(
-          (fila) =>
-            Number(fila.id) !== reclamoId &&
-            estadoNormalizado(fila.estado) === 'aprobado',
-        ))
-    ) {
+    if (!transicionPermitida) {
       throw errorConEstado('Transición de reclamo en conflicto', 409);
     }
     await client.query(

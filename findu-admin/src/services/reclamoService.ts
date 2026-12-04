@@ -2,12 +2,15 @@ import type {
   EstadoReclamo,
   PaginaReclamos,
   RespuestaResolverReclamo,
+  ReclamoPorReporte,
 } from '../types/api';
 import { clienteHttp } from './api';
 import { restaurarSesion } from './authService';
 
 interface ParametrosListado {
   readonly estado?: EstadoReclamo;
+  readonly reporteId?: number;
+  readonly incluirAprobado?: boolean;
   readonly limite?: number;
   readonly cursorId?: number;
 }
@@ -21,16 +24,20 @@ function resolverToken(): string {
 }
 
 export async function listarReclamos({
-  estado = 'pendiente',
+  estado,
+  reporteId,
+  incluirAprobado,
   limite = 20,
   cursorId,
 }: ParametrosListado = {}): Promise<PaginaReclamos> {
-  const parametros = new URLSearchParams({
-    estado,
-    limite: String(limite),
-  });
+  const parametros = new URLSearchParams({ limite: String(limite) });
+  if (estado !== undefined) parametros.set('estado', estado);
   if (cursorId !== undefined) {
     parametros.set('cursor_id', String(cursorId));
+  }
+  if (reporteId !== undefined) parametros.set('reporte_id', String(reporteId));
+  if (incluirAprobado !== undefined) {
+    parametros.set('incluir_aprobado', String(incluirAprobado));
   }
   return clienteHttp.get<PaginaReclamos>(
     `/administradores/reclamos?${parametros.toString()}`,
@@ -40,11 +47,25 @@ export async function listarReclamos({
 
 export async function resolverReclamo(
   id: number,
-  estado: Extract<EstadoReclamo, 'aprobado' | 'rechazado'>,
+  estado: Extract<EstadoReclamo, 'rechazado'>,
 ): Promise<RespuestaResolverReclamo> {
   return clienteHttp.put<RespuestaResolverReclamo>(
     `/reclamos/${encodeURIComponent(String(id))}`,
     { estado },
     resolverToken(),
+  );
+}
+
+export async function listarReclamosDeReporte(
+  reporteId: number,
+): Promise<readonly ReclamoPorReporte[]> {
+  const pagina = await listarReclamos({
+    reporteId,
+    incluirAprobado: true,
+    limite: 50,
+  });
+  return pagina.reclamos.filter(
+    (reclamo): reclamo is ReclamoPorReporte =>
+      reclamo.estado === 'pendiente' || reclamo.estado === 'aprobado',
   );
 }

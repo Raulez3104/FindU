@@ -17,11 +17,91 @@ import type {
   SolicitudCierreReporte,
   TipoAutor,
   TipoReporte,
+  VisibilidadReporte,
+  VisibilidadPreviaArchivo,
   VerificacionDevolucionA10,
 } from '../types/modelos';
 import { esRolAutorizadoParaOperacion } from '../middleware/roleMiddleware';
 
 type DatosObjeto = Record<string, unknown>;
+
+const VISIBILIDADES_REPORTE: readonly VisibilidadReporte[] = [
+  'activo',
+  'archivado',
+  'desactivado',
+];
+
+const PRECEDENCIA_ERRORES_REPORTE = [401, 403, 404, 400, 404, 409] as const;
+
+type AccionVisibilidadEstudiante = 'desactivar' | 'reactivar';
+
+interface EntradaTransicionVisibilidadEstudiante {
+  readonly accion: AccionVisibilidadEstudiante;
+  readonly visibilidad: unknown;
+  readonly estado: unknown;
+  readonly propietarioId: unknown;
+  readonly actorId: unknown;
+}
+
+function esVisibilidadReporte(valor: unknown): valor is VisibilidadReporte {
+  return typeof valor === 'string' &&
+    VISIBILIDADES_REPORTE.includes(valor as VisibilidadReporte);
+}
+
+function esEstadoOperativoElegibleParaVisibilidad(
+  estado: unknown,
+): estado is 'perdido' | 'encontrado' {
+  return estado === 'perdido' || estado === 'encontrado';
+}
+
+function decidirTransicionVisibilidadEstudiante({
+  accion,
+  visibilidad,
+  estado,
+  propietarioId,
+  actorId,
+}: EntradaTransicionVisibilidadEstudiante) {
+  if (propietarioId !== actorId) {
+    return { tipo: 'error' as const, status: 403 };
+  }
+  if (!esVisibilidadReporte(visibilidad) ||
+      !esEstadoOperativoElegibleParaVisibilidad(estado)) {
+    return { tipo: 'error' as const, status: 409 };
+  }
+
+  const destino: VisibilidadReporte =
+    accion === 'desactivar' ? 'desactivado' : 'activo';
+  if (visibilidad === destino) {
+    return { tipo: 'sin_efecto' as const, status: 200, cambiado: false };
+  }
+  if (
+    (accion === 'desactivar' && visibilidad !== 'activo') ||
+    (accion === 'reactivar' && visibilidad !== 'desactivado')
+  ) {
+    return { tipo: 'error' as const, status: 409 };
+  }
+  return {
+    tipo: 'mutacion' as const,
+    visibilidad: destino,
+    activo: destino === 'activo',
+  };
+}
+
+function decidirReactivacionAdministrativa(
+  visibilidad: unknown,
+  rol: unknown,
+) {
+  if (!['admin', 'personal_servicios'].includes(String(rol))) {
+    return { tipo: 'error' as const, status: 403 };
+  }
+  if (visibilidad === 'desactivado') {
+    return { tipo: 'error' as const, status: 409 };
+  }
+  if (visibilidad === 'archivado') {
+    return { tipo: 'mutacion' as const };
+  }
+  return { tipo: 'sin_efecto' as const, status: 200, cambiado: false };
+}
 
 interface OpcionesFecha {
   readonly hoy?: string;
@@ -304,6 +384,9 @@ function validarVerificacionDevolucion(datos: unknown): VerificacionDevolucionA1
 
   if (tiene(datos, 'usuario_id')) {
     const uid = datos.usuario_id;
+    if (uid === null || uid === undefined) {
+      return resultado;
+    }
     if (
       typeof uid !== 'number' ||
       !Number.isInteger(uid) ||
@@ -539,6 +622,8 @@ function decidirOperacion({
   esCierreHistoricoSinEnlace,
   contraparteValida,
 }: ParametrosDecisionOperacion): DecisionOperacion {
+  const visibilidad = reporte.visibilidad ??
+    (reporte.activo === false ? 'archivado' : 'activo');
   // 1. Matriz de autorización por rol
   if (!esRolAutorizadoParaOperacion(operacion, actor.rol)) {
     return {
@@ -555,6 +640,13 @@ function decidirOperacion({
       operacion,
     )
   ) {
+    if (visibilidad === 'desactivado') {
+      return {
+        tipo: 'error',
+        status: 409,
+        message: 'No se puede operar sobre un reporte desactivado',
+      };
+    }
     return {
       tipo: 'error',
       status: 409,
@@ -732,7 +824,7 @@ function decidirOperacion({
         }
         return {
           tipo: 'mutacion',
-          cambios: { estado: 'devuelto' },
+           cambios: { estado: 'devuelto' },
           historial: [
             {
               accion: 'cierre',
@@ -793,7 +885,7 @@ function decidirOperacion({
     }
 
     case 'archivo': {
-      if (reporte.activo === false) {
+      if (visibilidad === 'archivado') {
         return {
           tipo: 'sin_efecto',
           respuesta: { cambiado: false, id: reporte.id, activo: false },
@@ -801,12 +893,16 @@ function decidirOperacion({
       }
       return {
         tipo: 'mutacion',
-        cambios: { activo: false },
+        cambios: {
+          activo: false,
+          visibilidad: 'archivado',
+          visibilidad_previa_archivo: visibilidad as VisibilidadPreviaArchivo,
+        },
         historial: [
           {
             accion: 'archivo',
-            valor_anterior: 'activo',
-            valor_nuevo: 'inactivo',
+            valor_anterior: visibilidad,
+            valor_nuevo: 'archivado',
           },
         ],
         auditoria: { accion: 'archivo_reporte' },
@@ -814,20 +910,32 @@ function decidirOperacion({
     }
 
     case 'reactivacion': {
+      if (visibilidad === 'desactivado') {
+        return {
+          tipo: 'error',
+          status: 409,
+          message: 'Un reporte desactivado solo puede ser reactivado por su propietario',
+        };
+      }
       if (reporte.activo === true) {
         return {
           tipo: 'sin_efecto',
           respuesta: { cambiado: false, id: reporte.id, activo: true },
         };
       }
+      const destino = reporte.visibilidad_previa_archivo ?? 'activo';
       return {
         tipo: 'mutacion',
-        cambios: { activo: true },
+        cambios: {
+          activo: destino === 'activo',
+          visibilidad: destino,
+          visibilidad_previa_archivo: null,
+        },
         historial: [
           {
             accion: 'reactivacion',
-            valor_anterior: 'inactivo',
-            valor_nuevo: 'activo',
+            valor_anterior: 'archivado',
+            valor_nuevo: destino,
           },
         ],
         auditoria: { accion: 'reactivacion_reporte' },
@@ -912,4 +1020,9 @@ export {
   obtenerDiferenciasEdicion,
   validarFormaBasicaSolicitud,
   decidirOperacion,
+  esVisibilidadReporte,
+  esEstadoOperativoElegibleParaVisibilidad,
+  decidirTransicionVisibilidadEstudiante,
+  decidirReactivacionAdministrativa,
+  PRECEDENCIA_ERRORES_REPORTE,
 };

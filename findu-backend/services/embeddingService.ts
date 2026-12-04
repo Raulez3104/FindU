@@ -35,7 +35,7 @@ export function construirTextoEmbedding(campos: CamposTextoEmbedding): string | 
   return `Objeto: ${titulo}\nCategoría declarada: ${categoria}\nDescripción: ${descripcion}`;
 }
 
-function validarVector(valor: unknown): number[] {
+export function validarVector(valor: unknown): number[] {
   if (
     !Array.isArray(valor) ||
     valor.length !== DIMENSION_EMBEDDING ||
@@ -44,6 +44,25 @@ function validarVector(valor: unknown): number[] {
     throw new Error('Respuesta de embedding inválida');
   }
   return valor;
+}
+
+export function normalizarEmbeddingPersistido(valor: unknown): number[] | null {
+  if (Array.isArray(valor)) {
+    try {
+      return validarVector(valor);
+    } catch (_error) {
+      return null;
+    }
+  }
+  if (typeof valor !== 'string') return null;
+  const contenido = valor.trim().replace(/^\[/u, '').replace(/\]$/u, '');
+  if (!contenido) return null;
+  const valores = contenido.split(',').map(Number);
+  try {
+    return validarVector(valores);
+  } catch (_error) {
+    return null;
+  }
 }
 
 export async function generarEmbedding(

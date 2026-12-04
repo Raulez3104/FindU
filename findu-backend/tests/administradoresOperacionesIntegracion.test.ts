@@ -99,16 +99,17 @@ async function crearReportePrueba(
     estado = 'encontrado' as EstadoReporte,
     activo = true,
     autorAdmin = false,
+    imagen = 'imagen.jpg' as string | null,
   } = {},
 ): Promise<number> {
   const id = randomInt(1000000000, 2000000000);
   await client.query(
     `INSERT INTO reportes (
        id, usuario_id, administrador_id, titulo, descripcion, contacto, categoria_id,
-       fecha_incidente, campus, ubicacion_id, tipo_reporte, estado, activo, imagen
+       fecha_incidente, campus, ubicacion_id, tipo_reporte, estado, activo, visibilidad, imagen
      ) VALUES (
        $1, $2, $3, 'Objeto de prueba', 'Descripción', 'contacto@test', $4,
-       '2026-11-01', $5, $6, $7, $8, $9, 'imagen.jpg'
+        '2026-11-01', $5, $6, $7, $8, $9, $10, $11
      )`,
     [
       id,
@@ -119,7 +120,9 @@ async function crearReportePrueba(
       fixtures.ubicacion.id,
       tipo,
       estado,
-      activo,
+       activo,
+       activo ? 'activo' : 'archivado',
+       imagen,
     ],
   );
   if (estado !== 'encontrado' && estado !== 'perdido') {
@@ -283,7 +286,7 @@ describe('006A T4: Núcleo transaccional y auditoría con PostgreSQL real', () =
         operacion: 'archivo',
         actor: fixtures.admin,
       });
-      expect(resArchivo).toEqual({ cambiado: true, id: reporteId, activo: false });
+      expect(resArchivo).toEqual({ cambiado: true, id: reporteId, activo: false, visibilidad: 'archivado' });
 
       const filaArchivada = (await client.query('SELECT activo FROM reportes WHERE id = $1', [reporteId])).rows[0];
       expect(filaArchivada.activo).toBe(false);
@@ -294,7 +297,7 @@ describe('006A T4: Núcleo transaccional y auditoría con PostgreSQL real', () =
         operacion: 'reactivacion',
         actor: fixtures.personalServicios,
       });
-      expect(resReactivacion).toEqual({ cambiado: true, id: reporteId, activo: true });
+      expect(resReactivacion).toEqual({ cambiado: true, id: reporteId, activo: true, visibilidad: 'activo' });
 
       const filaReactivada = (await client.query('SELECT activo FROM reportes WHERE id = $1', [reporteId])).rows[0];
       expect(filaReactivada.activo).toBe(true);
@@ -466,6 +469,10 @@ describe('006A T4: Núcleo transaccional y auditoría con PostgreSQL real', () =
         referencia_comprobante: 'Comprobante-A10-Valido',
         observacion: 'Entrega conforme en ventanilla',
         usuario_id: fixtures.usuario,
+        sin_contraparte: null,
+        motivo_sin_contraparte: null,
+        reporte_perdido_id: null,
+        reclamo_id: null,
       });
 
       // Validar que en registro_administradores solo se guardan los campos estrictos
@@ -720,9 +727,10 @@ describe('006A T4: Núcleo transaccional y auditoría con PostgreSQL real', () =
           tipo: 'encontrado',
           estado: 'en_servicios',
         });
-        await client.query("UPDATE reportes SET estado = 'devuelto', activo = $2 WHERE id = $1", [
-          reporteId,
-          activo,
+         await client.query("UPDATE reportes SET estado = 'devuelto', activo = $2, visibilidad = $3 WHERE id = $1", [
+           reporteId,
+           activo,
+           activo ? 'activo' : 'archivado',
         ]);
         return reporteId;
       };
@@ -843,6 +851,65 @@ describe('006A T4: Núcleo transaccional y auditoría con PostgreSQL real', () =
         .toBe(false);
     }));
 
+  test('C3-T17: candidatos de cierre proyectan imagen nullable sin exponer A10', () =>
+    conTransaccionPrueba(async (client) => {
+      const fixtures = await prepararFixtures(client);
+      const perdidoId = await crearReportePrueba(client, fixtures, {
+        tipo: 'perdido',
+        estado: 'perdido',
+      });
+      const encontradoConImagenId = await crearReportePrueba(client, fixtures, {
+        tipo: 'encontrado',
+        estado: 'en_servicios',
+        imagen: '/uploads/fixture-cierre.jpg',
+      });
+      const encontradoSinImagenId = await crearReportePrueba(client, fixtures, {
+        tipo: 'encontrado',
+        estado: 'en_servicios',
+        activo: false,
+        imagen: null,
+      });
+      await client.query(
+        "UPDATE reportes SET estado = 'devuelto' WHERE id = ANY($1::int[])",
+        [[encontradoConImagenId, encontradoSinImagenId]],
+      );
+
+      for (const encontradoId of [encontradoConImagenId, encontradoSinImagenId]) {
+        await client.query(
+          `INSERT INTO registro_administradores (
+             administrador_id, accion, tabla_destino, id_destino, detalles
+           ) VALUES ($1, 'devolucion_reporte', 'reportes', $2, $3::jsonb)`,
+          [
+            fixtures.admin.id,
+            encontradoId,
+            JSON.stringify({
+              nombre_receptor: 'Receptor ficticio de prueba',
+              referencia_comprobante: 'Referencia ficticia de prueba',
+            }),
+          ],
+        );
+      }
+
+      const candidatos = await servicioOperaciones.consultarCandidatosCierre(perdidoId, 'Objeto de prueba');
+      expect(candidatos).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: encontradoConImagenId,
+          imagen: '/uploads/fixture-cierre.jpg',
+          archivado: false,
+          usado: false,
+        }),
+        expect.objectContaining({
+          id: encontradoSinImagenId,
+          imagen: null,
+          archivado: true,
+          usado: false,
+        }),
+      ]));
+      expect(candidatos.every((candidato) =>
+        !Object.prototype.hasOwnProperty.call(candidato, 'detalles_entrega'),
+      )).toBe(true);
+    }));
+
   test('V4-T5: traza A13 y A15 proyecta entrega estable del encontrado vinculado o nota literal histórica', () =>
     conTransaccionPrueba(async (client) => {
       const fixtures = await prepararFixtures(client);
@@ -876,6 +943,10 @@ describe('006A T4: Núcleo transaccional y auditoría con PostgreSQL real', () =
           nombre_receptor: 'Receptor Original Encontrado',
           referencia_comprobante: 'Comp-Encontrado-A10',
           observacion: 'En ventanilla principal',
+          sin_contraparte: null,
+          motivo_sin_contraparte: null,
+          reporte_perdido_id: null,
+          reclamo_id: null,
         },
       });
       expect(trazaPerdidoA13.nota_cierre_historico).toBeNull();
@@ -894,6 +965,10 @@ describe('006A T4: Núcleo transaccional y auditoría con PostgreSQL real', () =
         nombre_receptor: 'Receptor Original Encontrado',
         referencia_comprobante: 'Comp-Encontrado-A10',
         observacion: 'En ventanilla principal',
+        sin_contraparte: null,
+        motivo_sin_contraparte: null,
+        reporte_perdido_id: null,
+        reclamo_id: null,
       });
       expect(trazaEncontrado.enlace_cierre).toBeNull();
       expect(trazaEncontrado.nota_cierre_historico).toBeNull();
@@ -928,6 +1003,10 @@ describe('006A T4: Núcleo transaccional y auditoría con PostgreSQL real', () =
       expect(traza.verificacion_devolucion).toEqual({
         nombre_receptor: 'Receptor Filtrado',
         referencia_comprobante: 'Comp-1234',
+        sin_contraparte: null,
+        motivo_sin_contraparte: null,
+        reporte_perdido_id: null,
+        reclamo_id: null,
       });
       // Asegurarse de que no contenga ninguna de las claves no permitidas
       const verificacion = traza.verificacion_devolucion as unknown as Record<string, unknown>;
@@ -974,8 +1053,12 @@ describe('006A T4: Núcleo transaccional y auditoría con PostgreSQL real', () =
         {
           nombre_receptor: 'Persona ficticia vinculada',
           referencia_comprobante: 'Verificación presencial ficticia',
-          observacion: 'Observación ficticia permitida',
-          usuario_id: fixtures.usuario,
+           observacion: 'Observación ficticia permitida',
+           usuario_id: fixtures.usuario,
+           sin_contraparte: null,
+           motivo_sin_contraparte: null,
+           reporte_perdido_id: null,
+           reclamo_id: null,
           dato_no_permitido: 'No proyectar',
         },
       );
@@ -1033,6 +1116,10 @@ describe('006A T4: Núcleo transaccional y auditoría con PostgreSQL real', () =
           referencia_comprobante: 'Verificación presencial ficticia',
           observacion: 'Observación ficticia permitida',
           usuario_id: fixtures.usuario,
+          sin_contraparte: null,
+          motivo_sin_contraparte: null,
+          reporte_perdido_id: null,
+          reclamo_id: null,
         },
       });
       expect(trazaValida.enlace_cierre?.entrega_original).not.toHaveProperty('dato_no_permitido');

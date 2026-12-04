@@ -39,7 +39,7 @@ function validarCuerpoResolucionReclamo(
     typeof cuerpo !== 'object' ||
     Array.isArray(cuerpo) ||
     Object.keys(cuerpo).length !== 1 ||
-    !['aprobado', 'rechazado'].includes(String(cuerpo.estado))
+    cuerpo.estado !== 'rechazado'
   ) {
     return res.status(400).json({ message: 'Resolución de reclamo inválida' });
   }

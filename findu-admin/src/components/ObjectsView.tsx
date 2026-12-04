@@ -7,6 +7,7 @@ import React, {
   useRef,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   Search,
   Eye,
@@ -51,7 +52,9 @@ import {
   reactivarReporte,
   obtenerTrazaReporte,
   obtenerCandidatosCierre,
+  obtenerCandidatosDevolucion,
 } from '../services/reportService';
+import { listarReclamosDeReporte } from '../services/reclamoService';
 import { ErrorApi, obtenerBaseUrl } from '../services/api';
 import { restaurarSesion } from '../services/authService';
 import FormularioReporteAdministrativo from './FormularioReporteAdministrativo';
@@ -112,6 +115,15 @@ function getStatusIcon(status: EstadoReporte) {
     default:
       return <Clock className="w-4 h-4 text-text-muted" />;
   }
+}
+
+function esDesactivado(reporte: Reporte): boolean {
+  return reporte.visibilidad === 'desactivado';
+}
+
+function etiquetaVisibilidad(reporte: Reporte): string {
+  if (esDesactivado(reporte)) return 'Desactivado';
+  return reporte.visibilidad === 'archivado' || !reporte.activo ? 'Archivado' : 'Activo';
 }
 
 function resolverUrlImagen(imagen: string | null): string | null {
@@ -242,7 +254,51 @@ const ModalDevolucion: React.FC<ModalDevolucionProps> = ({
   const [referenciaComprobante, setReferenciaComprobante] = useState('');
   const [observacion, setObservacion] = useState('');
   const [usuarioId, setUsuarioId] = useState('');
+  const [reclamos, setReclamos] = useState<readonly {
+    id: number;
+    estado: 'pendiente' | 'aprobado';
+    reclamante: { id: number; nombre: string };
+  }[]>([]);
+  const [candidatos, setCandidatos] = useState<readonly {
+    id: number;
+    titulo: string;
+    usuario_id: number | null;
+  }[]>([]);
+  const [reclamoId, setReclamoId] = useState('');
+  const [contraparte, setContraparte] = useState('');
+  const [busquedaContraparte, setBusquedaContraparte] = useState('');
+  const [sinContraparte, setSinContraparte] = useState(false);
+  const [motivoSinContraparte, setMotivoSinContraparte] = useState('');
+  const [cargandoOpciones, setCargandoOpciones] = useState(true);
   const [errorLocal, setErrorLocal] = useState<string | null>(null);
+
+  useEffect(() => {
+    let vigente = true;
+    void listarReclamosDeReporte(reporte.id).then((reclamosData) => {
+      if (!vigente) return;
+      setReclamos(reclamosData);
+    }).catch(() => {
+      if (vigente) setErrorLocal('No fue posible cargar reclamos y candidatos.');
+    }).finally(() => {
+      if (vigente) setCargandoOpciones(false);
+    });
+    return () => { vigente = false; };
+  }, [reporte.id]);
+
+  useEffect(() => {
+    let vigente = true;
+    void obtenerCandidatosDevolucion(reporte.id, {
+      q: busquedaContraparte,
+      reclamoId: reclamoId ? Number(reclamoId) : undefined,
+    }).then((respuesta) => {
+      if (vigente) setCandidatos(respuesta.candidatos);
+    }).catch(() => {
+      if (vigente) setErrorLocal('No fue posible cargar candidatos de devolución.');
+    }).finally(() => {
+      if (vigente) setCargandoOpciones(false);
+    });
+    return () => { vigente = false; };
+  }, [busquedaContraparte, reclamoId, reporte.id]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -270,6 +326,16 @@ const ModalDevolucion: React.FC<ModalDevolucionProps> = ({
       setErrorLocal('La descripción del comprobante o verificación es requerida.');
       return;
     }
+    const reclamoIdNum = reclamoId ? Number(reclamoId) : undefined;
+    const perdidoIdNum = contraparte ? Number(contraparte) : undefined;
+    if (!sinContraparte && !perdidoIdNum) {
+      setErrorLocal('Seleccione un reporte perdido o Cerrar sin enlace.');
+      return;
+    }
+    if (sinContraparte && !motivoSinContraparte.trim()) {
+      setErrorLocal('El motivo de Cerrar sin enlace es obligatorio.');
+      return;
+    }
 
     let usuarioIdNum: number | undefined;
     if (usuarioId.trim()) {
@@ -289,6 +355,10 @@ const ModalDevolucion: React.FC<ModalDevolucionProps> = ({
       referencia_comprobante: ref,
       observacion: observacion.trim() || undefined,
       usuario_id: usuarioIdNum,
+      reclamo_id: reclamoIdNum,
+      ...(sinContraparte
+        ? { sin_contraparte: true as const, motivo_sin_contraparte: motivoSinContraparte.trim() }
+        : { reporte_perdido_id: perdidoIdNum }),
     });
   };
 
@@ -337,6 +407,83 @@ const ModalDevolucion: React.FC<ModalDevolucionProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label htmlFor="devolucion-reclamo" className="mb-1.5 block text-sm font-bold text-text-main">
+              Reclamo del reporte (opcional)
+            </label>
+            <select
+              id="devolucion-reclamo"
+              value={reclamoId}
+              onChange={(e) => setReclamoId(e.target.value)}
+              disabled={enviando || cargandoOpciones}
+              className="min-h-11 w-full rounded-xl border border-border-ui bg-paper px-3 py-2 text-sm text-text-main"
+            >
+              <option value="">Continuar sin reclamo previo</option>
+              {reclamos.map((reclamo) => (
+                <option key={reclamo.id} value={reclamo.id}>
+                  #{reclamo.id} — {reclamo.reclamante.nombre} ({reclamo.estado})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="devolucion-busqueda" className="mb-1.5 block text-sm font-bold text-text-main">
+              Buscar contraparte por título o ID
+            </label>
+            <input
+              id="devolucion-busqueda"
+              value={busquedaContraparte}
+              onChange={(e) => setBusquedaContraparte(e.target.value)}
+              placeholder="Título o ID"
+              disabled={enviando}
+              className="mb-2 min-h-11 w-full rounded-xl border border-border-ui bg-paper px-3 py-2 text-sm text-text-main"
+            />
+            <label htmlFor="devolucion-contraparte" className="mb-1.5 block text-sm font-bold text-text-main">
+              Reporte perdido contraparte
+            </label>
+            <select
+              id="devolucion-contraparte"
+              value={sinContraparte ? '' : contraparte}
+              onChange={(e) => { setContraparte(e.target.value); setSinContraparte(false); }}
+              disabled={enviando || cargandoOpciones || sinContraparte}
+              className="min-h-11 w-full rounded-xl border border-border-ui bg-paper px-3 py-2 text-sm text-text-main"
+            >
+              <option value="">Seleccione título o ID</option>
+              {candidatos.map((candidato) => (
+                <option key={candidato.id} value={candidato.id}>
+                  #{candidato.id} — {candidato.titulo}
+                </option>
+              ))}
+            </select>
+            <label className="mt-2 flex items-center gap-2 text-sm text-text-main">
+              <input
+                type="checkbox"
+                checked={sinContraparte}
+                onChange={(e) => { setSinContraparte(e.target.checked); setContraparte(''); }}
+                disabled={enviando}
+              />
+              Cerrar sin enlace
+            </label>
+          </div>
+
+          {sinContraparte && (
+            <div>
+              <label htmlFor="devolucion-motivo" className="mb-1.5 block text-sm font-bold text-text-main">
+                Motivo de cierre sin enlace <span className="text-danger">*</span>
+              </label>
+              <textarea
+                id="devolucion-motivo"
+                value={motivoSinContraparte}
+                onChange={(e) => setMotivoSinContraparte(e.target.value)}
+                maxLength={1000}
+                rows={2}
+                disabled={enviando}
+                className="min-h-11 w-full rounded-xl border border-border-ui bg-paper px-3 py-2 text-sm text-text-main"
+              />
+            </div>
+          )}
+
           <div>
             <label htmlFor="devolucion-receptor" className="mb-1.5 block text-sm font-bold text-text-main">
               Nombre del receptor <span className="text-danger">*</span>
@@ -711,7 +858,7 @@ const ModalConfirmacionArchivo: React.FC<ModalConfirmacionArchivoProps> = ({
             className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-ink shadow-xs transition-[background-color,box-shadow] duration-200 hover:bg-brand-hover active:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
           >
             {bloqueado && <Loader2 className="h-4 w-4 animate-spin" />}
-            {esArchivo ? 'Archivar reporte' : 'Reactivar reporte'}
+            {esArchivo ? 'Archivar reporte' : 'Desarchivar reporte'}
           </button>
         </div>
       </div>
@@ -1011,6 +1158,7 @@ const ModalSelectorCierre: React.FC<ModalSelectorCierreProps> = ({
 };
 
 const ObjectsView: React.FC = () => {
+  const navigate = useNavigate();
   const [reportes, setReportes] = useState<Reporte[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1052,6 +1200,17 @@ const ObjectsView: React.FC = () => {
   const rol = sesion?.administrador?.rol;
   const puedeMutar = rol === 'admin' || rol === 'personal_servicios';
   const esAdmin = rol === 'admin';
+
+  const abrirPaginaDetalle = (id: number) => {
+    const parametros = new URLSearchParams();
+    if (searchTerm.trim()) parametros.set('q', searchTerm.trim());
+    if (statusFilter !== 'all') parametros.set('estado', statusFilter);
+    if (filtroActivo !== 'all') parametros.set('activo', filtroActivo);
+    const query = parametros.toString();
+    navigate(`/reportes/${id}${query ? `?${query}` : ''}`, {
+      state: { returnTo: `/reportes${query ? `?${query}` : ''}` },
+    });
+  };
 
   const abrirConfirmacionArchivo = (
     reporte: Reporte,
@@ -1372,6 +1531,8 @@ const ObjectsView: React.FC = () => {
       setReporteParaCerrar(null);
       const fallosRefresco = await recargarVistasTrasMutacion(id);
       informarOperacionConfirmada(texto, fallosRefresco);
+    } catch (err) {
+      manejarErrorOperacion(err, 'cerrar');
     } finally {
       setOperandoId(null);
     }
@@ -1430,8 +1591,10 @@ const ObjectsView: React.FC = () => {
     try {
       const res = await reactivarReporte(id);
       const texto = res.cambiado
-        ? `Reporte #${id} reactivado exitosamente.`
-        : `El reporte #${id} ya se encontraba activo.`;
+        ? `Reporte #${id} desarchivado; visibilidad restaurada a ${
+          res.visibilidad === 'desactivado' ? 'Desactivado' : 'Activo'
+        }.`
+        : `El reporte #${id} ya se encontraba desarchivado.`;
 
       const fallosRefresco = await recargarVistasTrasMutacion(id);
       informarOperacionConfirmada(texto, fallosRefresco);
@@ -1449,12 +1612,13 @@ const ObjectsView: React.FC = () => {
         return false;
       }
 
-      if (filtroActivo === 'activos' && !rep.activo) {
-        return false;
-      }
-      if (filtroActivo === 'archivados' && rep.activo) {
-        return false;
-      }
+       if (filtroActivo === 'activos' && (esDesactivado(rep) || !rep.activo)) {
+         return false;
+       }
+       if (filtroActivo === 'archivados' && etiquetaVisibilidad(rep) !== 'Archivado') {
+         return false;
+       }
+       if (filtroActivo === 'desactivados' && !esDesactivado(rep)) return false;
 
       if (searchTerm.trim() !== '') {
         const termino = searchTerm.toLowerCase();
@@ -1661,9 +1825,10 @@ const ObjectsView: React.FC = () => {
                 onChange={(e) => setFiltroActivo(e.target.value)}
                 className="findu-select"
               >
-                <option value="all">Todos los registros (activos y archivados)</option>
+                <option value="all">Todos los registros</option>
                 <option value="activos">Solo activos</option>
                 <option value="archivados">Solo archivados</option>
+                <option value="desactivados">Solo desactivados</option>
               </select>
             </div>
           </div>
@@ -1712,21 +1877,14 @@ const ObjectsView: React.FC = () => {
                 const autorCorreo =
                   rep.tipo_autor === 'admin' ? '' : rep.usuario_correo;
 
-                const puedeRecepcionar =
-                  rep.estado === 'Encontrado' && rep.activo && puedeMutar;
-                const puedeDevolver =
-                  rep.estado === 'En servicios' && rep.activo && puedeMutar;
-                const puedeCerrar =
-                  rep.estado === 'Perdido' && rep.activo && puedeMutar;
-                const puedeDonar =
-                  rep.estado === 'En servicios' && rep.activo && esAdmin;
                 const puedeEditar =
                   rep.activo &&
+                  !esDesactivado(rep) &&
                   rep.estado !== 'Devuelto' &&
                   rep.estado !== 'Donado' &&
                   puedeMutar;
-                const puedeArchivar = rep.activo && puedeMutar;
-                const puedeReactivar = !rep.activo && puedeMutar;
+                const puedeArchivar = (rep.activo || esDesactivado(rep)) && puedeMutar;
+                const puedeReactivar = rep.visibilidad === 'archivado' && puedeMutar;
                 const estaOperando = operandoId === rep.id;
 
                 return (
@@ -1757,9 +1915,9 @@ const ObjectsView: React.FC = () => {
                             {getStatusIcon(rep.estado)}
                             {rep.estado}
                           </span>
-                          {!rep.activo && (
-                            <span className="rounded-full border border-border-ui bg-page px-2 py-0.5 text-[11px] font-bold text-text-muted">
-                              Archivado
+                           {!rep.activo && (
+                             <span className="rounded-full border border-border-ui bg-page px-2 py-0.5 text-[11px] font-bold text-text-muted">
+                               {etiquetaVisibilidad(rep)}
                             </span>
                           )}
                         </div>
@@ -1788,50 +1946,6 @@ const ObjectsView: React.FC = () => {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 border-t border-border-ui pt-3">
-                      {puedeRecepcionar && (
-                        <button
-                          type="button"
-                          onClick={() => setReporteParaRecepcionar(rep)}
-                          disabled={estaOperando}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-brand/20 bg-brand-soft px-3 py-2 text-xs font-bold text-text-main transition-colors duration-200 hover:bg-orange-100 disabled:opacity-50 motion-reduce:transition-none"
-                        >
-                          {estaOperando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Shield className="w-3.5 h-3.5" />}
-                          Recepcionar
-                        </button>
-                      )}
-                      {puedeDevolver && (
-                        <button
-                          type="button"
-                          onClick={() => setReporteParaDevolver(rep)}
-                          disabled={estaOperando}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-success/30 bg-success-soft px-3 py-2 text-xs font-bold text-success transition-colors duration-200 hover:bg-emerald-100 disabled:opacity-50 motion-reduce:transition-none"
-                        >
-                          <CheckCircle className="w-3.5 h-3.5" />
-                          Devolver
-                        </button>
-                      )}
-                      {puedeCerrar && (
-                        <button
-                          type="button"
-                          onClick={() => setReporteParaCerrar(rep)}
-                          disabled={estaOperando}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-info/30 bg-info-soft px-3 py-2 text-xs font-bold text-info transition-colors duration-200 hover:bg-blue-100 disabled:opacity-50 motion-reduce:transition-none"
-                        >
-                          {estaOperando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowRightCircle className="w-3.5 h-3.5" />}
-                          Cerrar reporte de objeto perdido
-                        </button>
-                      )}
-                      {puedeDonar && (
-                        <button
-                          type="button"
-                          onClick={() => void handleDonar(rep.id)}
-                          disabled={estaOperando}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-info/30 bg-info-soft px-3 py-2 text-xs font-bold text-info transition-colors duration-200 hover:bg-blue-100 disabled:opacity-50 motion-reduce:transition-none"
-                        >
-                          {estaOperando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Gift className="w-3.5 h-3.5" />}
-                          Donar
-                        </button>
-                      )}
                       {puedeEditar && (
                         <button
                           type="button"
@@ -1876,20 +1990,20 @@ const ObjectsView: React.FC = () => {
                           )}
                           disabled={estaOperando}
                           data-archivo-trigger={`card-${rep.id}`}
-                          title="Reactivar reporte archivado"
+                           title="Desarchivar reporte archivado"
                            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-success/30 bg-success-soft px-3 py-2 text-xs font-bold text-success transition-colors duration-200 hover:bg-emerald-100 disabled:opacity-50 motion-reduce:transition-none"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          Reactivar
+                           Desarchivar
                         </button>
                       )}
                       <button
                         type="button"
-                        onClick={() => void abrirDetalle(rep.id)}
+                        onClick={() => abrirPaginaDetalle(rep.id)}
                         className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border-ui bg-page px-3 py-2 text-xs font-bold text-text-main transition-colors duration-200 hover:border-brand hover:bg-brand-soft active:bg-orange-100 motion-reduce:transition-none"
                       >
                         <Eye className="w-3.5 h-3.5" />
-                        Ver
+                          Ver detalle
                       </button>
                     </div>
                   </article>
@@ -1922,21 +2036,14 @@ const ObjectsView: React.FC = () => {
                     const autorCorreo =
                       rep.tipo_autor === 'admin' ? '' : rep.usuario_correo;
 
-                    const puedeRecepcionar =
-                      rep.estado === 'Encontrado' && rep.activo && puedeMutar;
-                    const puedeDevolver =
-                      rep.estado === 'En servicios' && rep.activo && puedeMutar;
-                    const puedeCerrar =
-                      rep.estado === 'Perdido' && rep.activo && puedeMutar;
-                    const puedeDonar =
-                      rep.estado === 'En servicios' && rep.activo && esAdmin;
                     const puedeEditar =
                       rep.activo &&
+                      !esDesactivado(rep) &&
                       rep.estado !== 'Devuelto' &&
                       rep.estado !== 'Donado' &&
                       puedeMutar;
-                    const puedeArchivar = rep.activo && puedeMutar;
-                    const puedeReactivar = !rep.activo && puedeMutar;
+                    const puedeArchivar = (rep.activo || esDesactivado(rep)) && puedeMutar;
+                    const puedeReactivar = rep.visibilidad === 'archivado' && puedeMutar;
 
                     const estaOperando = operandoId === rep.id;
 
@@ -1981,7 +2088,7 @@ const ObjectsView: React.FC = () => {
                             </span>
                             {!rep.activo && (
                               <span className="text-[10px] bg-border-ui text-text-muted px-1.5 py-0.5 rounded font-bold">
-                                Archivado
+                                {etiquetaVisibilidad(rep)}
                               </span>
                             )}
                           </div>
@@ -2018,7 +2125,7 @@ const ObjectsView: React.FC = () => {
 
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                            {puedeRecepcionar && (
+                            {operandoId === -1 && (
                               <button
                                 type="button"
                                 onClick={() => setReporteParaRecepcionar(rep)}
@@ -2035,7 +2142,7 @@ const ObjectsView: React.FC = () => {
                               </button>
                             )}
 
-                            {puedeDevolver && (
+                            {operandoId === -1 && (
                               <button
                                 type="button"
                                 onClick={() => setReporteParaDevolver(rep)}
@@ -2048,7 +2155,7 @@ const ObjectsView: React.FC = () => {
                               </button>
                             )}
 
-                            {puedeCerrar && (
+                            {operandoId === -1 && (
                               <button
                                 type="button"
                                 onClick={() => setReporteParaCerrar(rep)}
@@ -2065,7 +2172,7 @@ const ObjectsView: React.FC = () => {
                               </button>
                             )}
 
-                            {puedeDonar && (
+                            {operandoId === -1 && (
                               <button
                                 type="button"
                                 onClick={() => void handleDonar(rep.id)}
@@ -2126,7 +2233,7 @@ const ObjectsView: React.FC = () => {
                                 )}
                                 disabled={estaOperando}
                                 data-archivo-trigger={`table-${rep.id}`}
-                                title="Reactivar reporte archivado"
+                                 title="Desarchivar reporte archivado"
                                 className="inline-flex items-center gap-1 px-2 py-1.5 bg-success-soft text-success hover:bg-success-soft/80 border border-success/30 rounded-btn text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer"
                               >
                                 <RotateCcw className="w-3.5 h-3.5" />
@@ -2135,11 +2242,11 @@ const ObjectsView: React.FC = () => {
 
                             <button
                               type="button"
-                              onClick={() => void abrirDetalle(rep.id)}
+                              onClick={() => abrirPaginaDetalle(rep.id)}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-page hover:bg-border-ui/40 border border-border-ui text-text-main rounded-btn text-xs font-semibold transition-colors cursor-pointer"
                             >
                               <Eye className="w-3.5 h-3.5" />
-                              Ver
+                              Ver detalle
                             </button>
                           </div>
                         </td>
@@ -2363,7 +2470,7 @@ const ObjectsView: React.FC = () => {
 
                         {!reporteSeleccionado.activo ? (
                           <span className="text-xs bg-border-ui text-text-muted px-2 py-1 rounded-btn font-bold">
-                            Archivado
+                            {etiquetaVisibilidad(reporteSeleccionado)}
                           </span>
                         ) : (
                           <span className="text-xs bg-success-soft text-success px-2 py-1 rounded-btn border border-success/30 font-bold">
@@ -2570,7 +2677,7 @@ const ObjectsView: React.FC = () => {
                           )}
 
                         {/* Archivo: activo */}
-                        {reporteSeleccionado.activo && (
+                        {(reporteSeleccionado.activo || reporteSeleccionado.visibilidad === 'desactivado') && (
                           <button
                             type="button"
                             onClick={(event) => abrirConfirmacionArchivo(
@@ -2593,7 +2700,7 @@ const ObjectsView: React.FC = () => {
                         )}
 
                         {/* Reactivación: archivado */}
-                        {!reporteSeleccionado.activo && (
+                        {reporteSeleccionado.visibilidad === 'archivado' && (
                           <button
                             type="button"
                             onClick={(event) => abrirConfirmacionArchivo(
@@ -2611,7 +2718,7 @@ const ObjectsView: React.FC = () => {
                             ) : (
                               <RotateCcw className="w-3.5 h-3.5" />
                             )}
-                            Reactivar Reporte
+                             Desarchivar Reporte
                           </button>
                         )}
                       </div>

@@ -122,7 +122,7 @@ describe('contrato HTTP de reclamos', () => {
       cambiado: true,
       reclamo: reclamoAdministrativo,
     });
-    expect((await request(app).put('/reclamos/21').set('Authorization', 'Bearer admin').send({ estado: 'aprobado' })).status).toBe(200);
+    expect((await request(app).put('/reclamos/21').set('Authorization', 'Bearer admin').send({ estado: 'aprobado' })).status).toBe(400);
     expect((await request(app).put('/reclamos/21').set('Authorization', 'Bearer personal').send({ estado: 'rechazado' })).status).toBe(200);
     expect((await request(app).put('/reclamos/21').set('Authorization', 'Bearer superadmin').send({ estado: 'aprobado' })).status).toBe(403);
     expect((await request(app).put('/reclamos/21').set('Authorization', 'Bearer admin').send({ estado: 'cancelado' })).status).toBe(400);

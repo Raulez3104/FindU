@@ -115,6 +115,51 @@ async function buscarPorCorreo(correo: unknown) {
   return result.rows;
 }
 
+function escaparPatronIlikeLiteral(valor: string) {
+  return valor.replace(/[\\%_]/g, '\\$&');
+}
+
+async function buscarReceptoresSugeridos(
+  reporteId: number,
+  consulta: string,
+  limite: number,
+) {
+  const reporte = await pool.query<{
+    readonly tipo_reporte: string;
+    readonly estado: string;
+    readonly activo: boolean;
+    readonly visibilidad: string | null;
+  }>(
+    'SELECT tipo_reporte, estado, activo, visibilidad FROM reportes WHERE id = $1',
+    [reporteId],
+  );
+  const filaReporte = reporte.rows[0];
+  if (!filaReporte) {
+    throw Object.assign(new Error('Reporte no encontrado'), { status: 404 });
+  }
+  if (
+    filaReporte.tipo_reporte !== 'encontrado' ||
+    filaReporte.estado !== 'en_servicios' ||
+    filaReporte.activo !== true ||
+    filaReporte.visibilidad !== 'activo'
+  ) {
+    throw Object.assign(new Error('El reporte no admite sugerencias de receptores'), {
+      status: 409,
+    });
+  }
+
+  const resultado = await pool.query<{ id: number; nombre: string }>(
+    `SELECT id, nombre
+       FROM usuarios
+      WHERE activo = TRUE
+        AND nombre ILIKE $1 ESCAPE E'\\\\'
+      ORDER BY nombre ASC, id ASC
+      LIMIT $2`,
+    [`%${escaparPatronIlikeLiteral(consulta)}%`, limite],
+  );
+  return resultado.rows;
+}
+
 async function crearUsuario(data: DatosUsuarioLegado) {
   const query = 'INSERT INTO usuarios (nombre, correo, foto, activo) VALUES ($1, $2, $3, true) RETURNING id';
   const result = await pool.query<FilaId>(query, [data.nombre || data.name || null, data.correo || data.email, data.foto || data.picture || null]);
@@ -173,6 +218,7 @@ async function loginGoogle(data: DatosUsuarioLegado) {
 
 export {
   buscarPorCorreo,
+  buscarReceptoresSugeridos,
   crearResolutorCuentaEstudiantil,
   crearUsuario,
   obtenerPorId,

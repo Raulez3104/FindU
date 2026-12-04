@@ -210,7 +210,9 @@ describe('T5 revisión: límites del esquema en el contrato HTTP multipart', () 
       [321, 'perdido', expect.any(Number), 'usuario']);
     expect(cliente.query).toHaveBeenCalledWith('COMMIT');
     expect(cliente.release).toHaveBeenCalledTimes(1);
-    return (cliente.query.mock.calls.find(([sql]: [string]) => /INSERT INTO reportes/.test(sql)) as [string, unknown[]])[1];
+    const valores = (cliente.query.mock.calls.find(([sql]: [string]) => /INSERT INTO reportes/.test(sql)) as [string, unknown[]])[1];
+    expect(valores.at(-1)).toBe('activo');
+    return valores;
   }
 
   const limites: Array<[string, number, number]> = [['titulo', 255, 2], ['contacto', 255, 8], ['ubicacion_otro', 255, 7],

@@ -166,8 +166,8 @@ async function prepararFixtures(
   await client.query(
     `INSERT INTO reportes (
        id, usuario_id, administrador_id, categoria_id, campus, ubicacion_id,
-       titulo, descripcion, contacto, tipo_reporte, estado, activo, fecha_incidente, fecha_creacion
-     ) VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, '2026-01-02', NOW() - INTERVAL '1 day')`,
+       titulo, descripcion, contacto, tipo_reporte, estado, activo, visibilidad, fecha_incidente, fecha_creacion
+     ) VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, 'archivado', '2026-01-02', NOW() - INTERVAL '1 day')`,
     [
       reporte2Id, adminId, categoriaId, `${marca}-campus`, ubicacionId,
       `${marca}-objeto-archivado`, 'Cuaderno hallado en biblioteca', 'personal.servicios@example.invalid', 'encontrado', 'en_custodia',
@@ -657,6 +657,190 @@ describe('003A — Integración PostgreSQL real y rollback (T8)', () => {
           .get('/administradores/reportes/no-es-un-id')
           .set('Authorization', `Bearer ${token}`)
           .expect(404);
+      });
+    });
+
+    it('lista reclamos pendientes y aprobados por reporte sin estado y pagina contra PostgreSQL real', async () => {
+      await conDatosAdmin(async (datos, client) => {
+        const reclamoPendienteId = randomInt(1000000000, 2000000000);
+        const reclamoAprobadoId = randomInt(1000000000, 2000000000);
+        const segundoUsuarioId = randomInt(1000000000, 2000000000);
+        await client.query(
+          'INSERT INTO usuarios (id, nombre, correo) VALUES ($1, $2, $3)',
+          [segundoUsuarioId, `${datos.marca}-segundo-usuario`, `${datos.marca}.segundo@example.invalid`],
+        );
+        await client.query(
+          `INSERT INTO reclamos (id, reporte_id, usuario_id, estado)
+           VALUES ($1, $3, $4, 'pendiente'), ($2, $3, $5, 'aprobado')`,
+          [
+            reclamoPendienteId,
+            reclamoAprobadoId,
+            datos.reportes.reporte3.id,
+            datos.estudiante.id,
+            segundoUsuarioId,
+          ],
+        );
+
+        const loginRes = await request(app)
+          .post('/administradores/login')
+          .send({ correo: datos.admins.admin.correo, contrasena: PASSWORD_COMUN })
+          .expect(200);
+        const token = (loginRes.body as unknown as RespuestaLoginAdministrativo).token;
+
+        const filtrados = await request(app)
+          .get(`/administradores/reclamos?limite=50&reporte_id=${datos.reportes.reporte3.id}&incluir_aprobado=true`)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(200);
+        expect(filtrados.body.reclamos).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: reclamoPendienteId, estado: 'pendiente' }),
+            expect.objectContaining({ id: reclamoAprobadoId, estado: 'aprobado' }),
+          ]),
+        );
+
+        const primeraPagina = await request(app)
+          .get(`/administradores/reclamos?limite=1&reporte_id=${datos.reportes.reporte3.id}&incluir_aprobado=true`)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(200);
+        expect(primeraPagina.body.reclamos).toHaveLength(1);
+        expect(primeraPagina.body.siguiente_cursor).toEqual({ id: expect.any(Number) });
+
+        const cursor = primeraPagina.body.siguiente_cursor.id;
+        const segundaPagina = await request(app)
+          .get(`/administradores/reclamos?limite=1&cursor_id=${cursor}&reporte_id=${datos.reportes.reporte3.id}&incluir_aprobado=true`)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(200);
+        expect(segundaPagina.body.reclamos).toHaveLength(1);
+        expect(segundaPagina.body.reclamos[0].id).not.toBe(primeraPagina.body.reclamos[0].id);
+
+        const legado = await request(app)
+          .get('/administradores/reclamos?limite=50')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(200);
+        expect(legado.body.reclamos.every((reclamo: { estado: string }) => reclamo.estado === 'pendiente')).toBe(true);
+
+        const otroReporte = await request(app)
+          .get(`/administradores/reclamos?limite=50&reporte_id=${datos.reportes.reporte1.id}&incluir_aprobado=true`)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(200);
+        expect(otroReporte.body.reclamos).toEqual([]);
+      });
+    });
+
+    it('sugiere receptores activos con ILIKE literal y protege rol/reporte en PostgreSQL real', async () => {
+      await conDatosAdmin(async (datos, client) => {
+        const receptorActivoId = randomInt(1000000000, 2000000000);
+        const receptorInactivoId = randomInt(1000000000, 2000000000);
+        await client.query(
+          `INSERT INTO usuarios (id, nombre, correo, activo)
+           VALUES ($1, $3, $4, TRUE), ($2, $5, $6, FALSE)`,
+          [
+            receptorActivoId,
+            receptorInactivoId,
+            `${datos.marca}-Receptor %_ Activo`,
+            `${datos.marca}.receptor-activo@example.invalid`,
+            `${datos.marca}-Receptor %_ Inactivo`,
+            `${datos.marca}.receptor-inactivo@example.invalid`,
+          ],
+        );
+        const candidatoLiteralId = randomInt(1000000000, 2000000000);
+        const candidatoSinImagenId = randomInt(1000000000, 2000000000);
+        await client.query(
+          `INSERT INTO reportes (
+             id, usuario_id, administrador_id, categoria_id, campus, ubicacion_id,
+             titulo, descripcion, contacto, tipo_reporte, estado, activo, visibilidad, imagen,
+             fecha_incidente, fecha_creacion
+           ) VALUES ($1, $2, NULL, $3, $4, $5, $6, 'Descripción', 'contacto@test',
+                     'perdido', 'perdido', TRUE, 'activo', '/uploads/fixture-015-image.jpg',
+                     '2026-01-04', NOW())`,
+          [
+            candidatoLiteralId,
+            datos.estudiante.id,
+            datos.categoriaId,
+            `${datos.marca}-campus`,
+            datos.ubicacionId,
+            `${datos.marca}-Perdido %_ Literal`,
+          ],
+        );
+        await client.query(
+          `INSERT INTO reportes (
+             id, usuario_id, administrador_id, categoria_id, campus, ubicacion_id,
+             titulo, descripcion, contacto, tipo_reporte, estado, activo, visibilidad, imagen,
+             fecha_incidente, fecha_creacion
+           ) VALUES ($1, $2, NULL, $3, $4, $5, $6, 'Descripción', 'contacto@test',
+                     'perdido', 'perdido', TRUE, 'activo', NULL, '2026-01-04', NOW())`,
+          [
+            candidatoSinImagenId,
+            datos.estudiante.id,
+            datos.categoriaId,
+            `${datos.marca}-campus`,
+            datos.ubicacionId,
+            `${datos.marca}-Perdido Sin Imagen`,
+          ],
+        );
+
+        const loginAdmin = await request(app)
+          .post('/administradores/login')
+          .send({ correo: datos.admins.admin.correo, contrasena: PASSWORD_COMUN })
+          .expect(200);
+        const tokenAdmin = (loginAdmin.body as unknown as RespuestaLoginAdministrativo).token;
+
+        const sugerencias = await request(app)
+          .get(`/administradores/reportes/${datos.reportes.reporte3.id}/receptores-sugeridos?q=${encodeURIComponent('%_')}&limite=10`)
+          .set('Authorization', `Bearer ${tokenAdmin}`)
+          .expect(200);
+        expect(sugerencias.body.receptores).toEqual([
+          { id: receptorActivoId, nombre: `${datos.marca}-Receptor %_ Activo` },
+        ]);
+
+        await request(app)
+          .get('/administradores/reportes/2147483640/receptores-sugeridos?q=Re')
+          .set('Authorization', `Bearer ${tokenAdmin}`)
+          .expect(404);
+        await request(app)
+          .get(`/administradores/reportes/${datos.reportes.reporte1.id}/receptores-sugeridos?q=Re`)
+          .set('Authorization', `Bearer ${tokenAdmin}`)
+          .expect(409);
+        await request(app)
+          .get(`/administradores/reportes/${datos.reportes.reporte3.id}/receptores-sugeridos?q=R`)
+          .set('Authorization', `Bearer ${tokenAdmin}`)
+          .expect(400);
+
+        const candidatoPorTexto = await request(app)
+          .get(`/administradores/reportes/${datos.reportes.reporte3.id}/candidatos-devolucion?q=${encodeURIComponent('%_')}`)
+          .set('Authorization', `Bearer ${tokenAdmin}`)
+          .expect(200);
+        expect(candidatoPorTexto.body.candidatos).toEqual([
+          expect.objectContaining({
+            id: candidatoLiteralId,
+            titulo: `${datos.marca}-Perdido %_ Literal`,
+            imagen: '/uploads/fixture-015-image.jpg',
+          }),
+        ]);
+        const candidatoPorId = await request(app)
+          .get(`/administradores/reportes/${datos.reportes.reporte3.id}/candidatos-devolucion?q=%23${candidatoLiteralId}`)
+          .set('Authorization', `Bearer ${tokenAdmin}`)
+          .expect(200);
+        expect(candidatoPorId.body.candidatos).toEqual([
+          expect.objectContaining({ id: candidatoLiteralId }),
+        ]);
+        const candidatoSinImagen = await request(app)
+          .get(`/administradores/reportes/${datos.reportes.reporte3.id}/candidatos-devolucion?q=${encodeURIComponent('Sin Imagen')}`)
+          .set('Authorization', `Bearer ${tokenAdmin}`)
+          .expect(200);
+        expect(candidatoSinImagen.body.candidatos).toEqual([
+          expect.objectContaining({ id: candidatoSinImagenId, imagen: null }),
+        ]);
+
+        const loginSuperadmin = await request(app)
+          .post('/administradores/login')
+          .send({ correo: datos.admins.superadmin.correo, contrasena: PASSWORD_COMUN })
+          .expect(200);
+        const tokenSuperadmin = (loginSuperadmin.body as unknown as RespuestaLoginAdministrativo).token;
+        await request(app)
+          .get(`/administradores/reportes/${datos.reportes.reporte3.id}/receptores-sugeridos?q=Re`)
+          .set('Authorization', `Bearer ${tokenSuperadmin}`)
+          .expect(403);
       });
     });
   });

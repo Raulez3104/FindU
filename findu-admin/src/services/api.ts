@@ -55,6 +55,7 @@ export interface OpcionesPeticion {
   readonly token?: string | null;
   readonly cuerpo?: unknown;
   readonly cabeceras?: Record<string, string>;
+  readonly signal?: AbortSignal;
 }
 
 export async function peticionHttp<T>(
@@ -88,8 +89,15 @@ export async function peticionHttp<T>(
       method: opciones.metodo || 'GET',
       headers: cabeceras,
       body,
+      signal: opciones.signal,
     });
-  } catch {
+  } catch (error) {
+    if (
+      opciones.signal?.aborted ||
+      (error instanceof Error && error.name === 'AbortError')
+    ) {
+      throw error;
+    }
     throw new ErrorApi(0, 'No fue posible conectar con el servidor');
   }
 
@@ -127,8 +135,8 @@ export async function peticionHttp<T>(
 }
 
 export const clienteHttp = Object.freeze({
-  get<T>(ruta: string, token?: string | null): Promise<T> {
-    return peticionHttp<T>(ruta, { metodo: 'GET', token });
+  get<T>(ruta: string, token?: string | null, signal?: AbortSignal): Promise<T> {
+    return peticionHttp<T>(ruta, { metodo: 'GET', token, signal });
   },
   post<T>(ruta: string, cuerpo?: unknown, token?: string | null): Promise<T> {
     return peticionHttp<T>(ruta, { metodo: 'POST', cuerpo, token });

@@ -100,6 +100,7 @@ describe('GET /administradores/reportes/:id/candidatos-cierre (V4-T3 / A13)', ()
           fecha: '2026-11-05',
           campus: 'Central',
           ubicacion: 'Biblioteca',
+          imagen: '/uploads/fixture-cierre.jpg',
           detalles_entrega: {
             nombre_receptor: 'Persona ficticia',
             referencia_comprobante: 'Verificación ficticia',
@@ -114,6 +115,7 @@ describe('GET /administradores/reportes/:id/candidatos-cierre (V4-T3 / A13)', ()
           fecha: '2026-11-03',
           campus: 'Central',
           ubicacion: null,
+          imagen: null,
           detalles_entrega: {
             nombre_receptor: 'Otra persona ficticia',
             referencia_comprobante: 'Otra verificación ficticia',
@@ -140,6 +142,7 @@ describe('GET /administradores/reportes/:id/candidatos-cierre (V4-T3 / A13)', ()
       fecha: '2026-11-05',
       campus: 'Central',
       ubicacion: 'Biblioteca',
+      imagen: '/uploads/fixture-cierre.jpg',
       archivado: false,
       usado: false,
     });

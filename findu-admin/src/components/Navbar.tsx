@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ClipboardCheck,
   Home,
+  HandHeart,
   LogOut,
   Menu,
   Package,
@@ -38,6 +39,12 @@ const destinos: DestinoNavegacion[] = [
     icono: <ClipboardCheck size={18} />,
     texto: 'Reclamos',
     ruta: '/reclamos',
+  },
+  {
+    id: 'donaciones',
+    icono: <HandHeart size={18} />,
+    texto: 'Donaciones',
+    ruta: '/donaciones',
   },
   {
     id: 'usuarios',
@@ -340,7 +347,7 @@ const Navbar: React.FC<NavbarProps> = ({
           className="ml-2 hidden flex-1 items-center justify-center gap-1 lg:flex"
           aria-label="Navegación principal"
         >
-          {destinos.map((destino) => renderDestino(destino))}
+          {destinos.filter((destino) => destino.id !== 'donaciones' || admin.rol === 'admin').map((destino) => renderDestino(destino))}
         </nav>
 
         <div className="ml-auto hidden min-w-0 border-l border-border-ui pl-3 lg:block">
@@ -404,7 +411,7 @@ const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           <nav className="flex-1 space-y-1 overflow-y-auto p-4" aria-label="Navegación compacta">
-            {destinos.map((destino) => renderDestino(destino, true))}
+            {destinos.filter((destino) => destino.id !== 'donaciones' || admin.rol === 'admin').map((destino) => renderDestino(destino, true))}
           </nav>
         </div>
       </div>

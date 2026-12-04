@@ -22,7 +22,7 @@ describe('consulta real de candidatos de cierre', () => {
 
       for (const candidato of candidatos) {
         expect(Object.keys(candidato).sort()).toEqual([
-          'archivado', 'campus', 'estado', 'fecha', 'id', 'titulo', 'ubicacion', 'usado',
+          'archivado', 'campus', 'estado', 'fecha', 'id', 'imagen', 'titulo', 'ubicacion', 'usado',
         ]);
         expect(candidato.id).toEqual(expect.any(Number));
         expect(candidato.titulo).toEqual(expect.any(String));
@@ -32,6 +32,7 @@ describe('consulta real de candidatos de cierre', () => {
         expect(candidato.ubicacion === null || typeof candidato.ubicacion === 'string').toBe(true);
         expect(candidato.archivado).toEqual(expect.any(Boolean));
         expect(candidato.usado).toEqual(expect.any(Boolean));
+        expect(candidato.imagen === null || typeof candidato.imagen === 'string').toBe(true);
       }
     }));
 });

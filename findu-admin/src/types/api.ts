@@ -28,6 +28,7 @@ export type EstadoReporte =
   | 'Donado';
 
 export type TipoAutor = 'usuario' | 'admin';
+export type VisibilidadReporte = 'activo' | 'archivado' | 'desactivado';
 
 export interface Reporte {
   readonly id: number;
@@ -52,6 +53,7 @@ export interface Reporte {
   readonly tipo_reporte: TipoReporte;
   readonly estado: EstadoReporte;
   readonly activo: boolean;
+  readonly visibilidad?: VisibilidadReporte | null;
 }
 
 export interface SerieFecha {
@@ -85,6 +87,40 @@ export interface EstadisticasReportes {
 
 export interface ErrorRespuestaApi {
   readonly message: string;
+}
+
+export interface ProcesoDonacion {
+  readonly id: number;
+  readonly destinatario: string;
+  readonly fecha_entrega: string;
+  readonly fecha_creacion: string;
+  readonly responsable_nombre: string;
+  readonly cantidad_objetos: number;
+}
+
+export interface ObjetoDonado {
+  readonly id: number;
+  readonly titulo: string;
+  readonly categoria: string | null;
+  readonly ubicacion: string | null;
+  readonly campus: string | null;
+  readonly fecha_incidente: string;
+  readonly imagen: string | null;
+}
+
+export interface DetalleProcesoDonacion extends ProcesoDonacion {
+  readonly objetos: readonly ObjetoDonado[];
+}
+
+export interface ElegibleDonacion {
+  readonly id: number;
+  readonly titulo: string;
+  readonly categoria: string | null;
+  readonly ubicacion: string | null;
+  readonly campus: string | null;
+  readonly fecha_incidente: string;
+  readonly imagen: string | null;
+  readonly reclamos_pendientes: number;
 }
 
 export interface CategoriaCatalogo {
@@ -134,6 +170,10 @@ export interface VerificacionDevolucion {
   readonly referencia_comprobante: string;
   readonly observacion?: string | null;
   readonly usuario_id?: number | null;
+  readonly sin_contraparte: boolean | null;
+  readonly motivo_sin_contraparte: string | null;
+  readonly reporte_perdido_id: number | null;
+  readonly reclamo_id: number | null;
 }
 
 export interface EntradaTrazaHistorial {
@@ -142,7 +182,7 @@ export interface EntradaTrazaHistorial {
   readonly valor_anterior: string | null;
   readonly valor_nuevo: string | null;
   readonly realizado_por: number;
-  readonly tipo_realizado_por: 'usuario' | 'admin';
+  readonly tipo_realizado_por: 'usuario' | 'admin' | 'sistema';
   readonly realizado_por_nombre?: string;
   readonly fecha: string;
 }
@@ -165,6 +205,10 @@ export interface DatosDevolucionReporte {
   readonly referencia_comprobante: string;
   readonly observacion?: string;
   readonly usuario_id?: number;
+  readonly reclamo_id?: number | null;
+  readonly reporte_perdido_id?: number;
+  readonly sin_contraparte?: true;
+  readonly motivo_sin_contraparte?: string;
 }
 
 export interface CandidatoCierreReporte {
@@ -174,8 +218,36 @@ export interface CandidatoCierreReporte {
   readonly fecha: string;
   readonly campus: string;
   readonly ubicacion: string | null;
+  readonly imagen: string | null;
   readonly archivado: boolean;
   readonly usado: boolean;
+}
+
+export interface CandidatoDevolucionReporte {
+  readonly id: number;
+  readonly titulo: string;
+  readonly estado: string;
+  readonly visibilidad: VisibilidadReporte;
+  readonly activo: boolean;
+  readonly fecha_incidente: string;
+  readonly campus: string;
+  readonly ubicacion: string | null;
+  readonly imagen: string | null;
+  readonly usuario_id: number | null;
+}
+
+export interface PaginaCandidatosDevolucion {
+  readonly candidatos: readonly CandidatoDevolucionReporte[];
+  readonly siguiente_cursor: { readonly id: number } | null;
+}
+
+export interface ReceptorSugerido {
+  readonly id: number;
+  readonly nombre: string;
+}
+
+export interface RespuestaReceptoresSugeridos {
+  readonly receptores: readonly ReceptorSugerido[];
 }
 
 export interface SolicitudCierreReporte {
@@ -183,9 +255,23 @@ export interface SolicitudCierreReporte {
 }
 
 export interface RespuestaDevolucionReporte {
-  readonly message: string;
-  readonly id: number;
-  readonly estado: 'Devuelto';
+  readonly reporte: {
+    readonly id: number;
+    readonly estado: string;
+    readonly activo: boolean;
+    readonly visibilidad?: VisibilidadReporte | null;
+  };
+  readonly reporte_perdido?: {
+    readonly id: number;
+    readonly estado: string;
+    readonly activo: boolean;
+    readonly visibilidad?: VisibilidadReporte | null;
+  };
+  readonly reclamo?: {
+    readonly id: number;
+    readonly reporte_id: number;
+    readonly estado: EstadoReclamo;
+  };
   readonly cambiado: boolean;
 }
 
@@ -226,13 +312,15 @@ export interface RespuestaArchivoReporte {
   readonly id: number;
   readonly activo: false;
   readonly cambiado: boolean;
+  readonly visibilidad?: VisibilidadReporte;
 }
 
 export interface RespuestaReactivacionReporte {
   readonly message: string;
   readonly id: number;
-  readonly activo: true;
+  readonly activo: boolean;
   readonly cambiado: boolean;
+  readonly visibilidad?: VisibilidadReporte;
 }
 
 export type EstadoReclamo = 'pendiente' | 'aprobado' | 'rechazado' | 'cancelado';
@@ -248,6 +336,7 @@ export interface ReclamoAdministrativo {
     readonly titulo: string;
     readonly estado: string;
     readonly activo: boolean;
+    readonly visibilidad?: VisibilidadReporte | null;
   };
   readonly reclamante: {
     readonly id: number;
@@ -259,6 +348,10 @@ export interface PaginaReclamos {
   readonly reclamos: readonly ReclamoAdministrativo[];
   readonly siguiente_cursor: { readonly id: number } | null;
 }
+
+export type ReclamoPorReporte = Omit<ReclamoAdministrativo, 'estado'> & {
+  readonly estado: Extract<EstadoReclamo, 'pendiente' | 'aprobado'>;
+};
 
 export interface RespuestaResolverReclamo {
   readonly reclamo: ReclamoAdministrativo;

@@ -25,6 +25,7 @@ import {
   limitadorLoginCorreo,
   limitadorLoginIp,
   claveIp,
+  limitadorSugerenciaReceptores,
 } from '../config/rateLimit';
 
 const router = express.Router();
@@ -83,7 +84,7 @@ router.post(
   validarIdRuta,
   parsearJsonRuta,
   manejarErrorJsonInvalido,
-  adminController.devolverReporte,
+  adminController.devolverReporteIntegrado,
 );
 router.post(
   '/reportes/:id/cierre',
@@ -157,10 +158,58 @@ router.get(
   adminController.obtenerCandidatosCierre,
 );
 router.get(
+  '/reportes/:id/candidatos-devolucion',
+  autenticarAdministrador,
+  autorizarLecturaAdministrativa,
+  validarIdRuta,
+  adminController.obtenerCandidatosDevolucion,
+);
+router.get(
+  '/reportes/:id/receptores-sugeridos',
+  autenticarAdministrador,
+  autorizarDevolucionReporte,
+  validarIdRuta,
+  limitadorSugerenciaReceptores(),
+  adminController.sugerirReceptores,
+);
+router.get(
   '/reportes/:id',
   autenticarAdministrador,
   autorizarLecturaAdministrativa,
   adminController.obtenerReportePorId,
+);
+router.get(
+  '/donaciones/pdf',
+  autenticarAdministrador,
+  autorizarDonacionReporte,
+  adminController.exportarDonacionesPdf,
+);
+router.get(
+  '/donaciones/elegibles',
+  autenticarAdministrador,
+  autorizarDonacionReporte,
+  adminController.listarElegiblesDonacion,
+);
+router.get(
+  '/donaciones',
+  autenticarAdministrador,
+  autorizarDonacionReporte,
+  adminController.listarProcesosDonacion,
+);
+router.get(
+  '/donaciones/:id',
+  autenticarAdministrador,
+  autorizarDonacionReporte,
+  validarIdRuta,
+  adminController.obtenerDetalleProcesoDonacion,
+);
+router.post(
+  '/donaciones',
+  autenticarAdministrador,
+  autorizarDonacionReporte,
+  parsearJsonRuta,
+  manejarErrorJsonInvalido,
+  adminController.crearProcesoDonacion,
 );
 
 export = router;

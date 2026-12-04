@@ -937,6 +937,7 @@ describe('lecturas administrativas del servicio de reportes', () => {
     expect(consulta).toContain('LEFT JOIN administradores');
     expect(consulta).toContain('LEFT JOIN categorias');
     expect(consulta).toContain('LEFT JOIN ubicaciones');
+    expect(consulta).toContain("AT TIME ZONE 'America/La_Paz'");
     expect(consulta).toContain('ORDER BY r.fecha_creacion DESC');
     expect(consulta).not.toContain('WHERE r.activo = TRUE');
     expect(valores).toEqual([]);

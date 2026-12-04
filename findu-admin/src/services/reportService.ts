@@ -1,5 +1,6 @@
 import type {
   CandidatoCierreReporte,
+  PaginaCandidatosDevolucion,
   DatosCrearReporteAdministrativo,
   DatosDevolucionReporte,
   DatosEdicionReporte,
@@ -15,6 +16,7 @@ import type {
   RespuestaRecepcionReporte,
   RespuestaTrazaReporte,
   SolicitudCierreReporte,
+  RespuestaReceptoresSugeridos,
 } from '../types/api';
 import { clienteHttp } from './api';
 import { restaurarSesion } from './authService';
@@ -108,11 +110,13 @@ export async function recepcionarReporte(
 export async function obtenerTrazaReporte(
   id: number | string,
   token?: string | null,
+  signal?: AbortSignal,
 ): Promise<RespuestaTrazaReporte> {
   const tokenResuelto = resolverToken(token);
   return clienteHttp.get<RespuestaTrazaReporte>(
     `/administradores/reportes/${encodeURIComponent(String(id))}/historial`,
     tokenResuelto,
+    signal,
   );
 }
 
@@ -129,10 +133,46 @@ export async function devolverReporte(
   );
 }
 
+export async function obtenerCandidatosDevolucion(
+  id: number | string,
+  parametros: { readonly q?: string; readonly reclamoId?: number; readonly limite?: number; readonly cursorId?: number } = {},
+  token?: string | null,
+  signal?: AbortSignal,
+): Promise<PaginaCandidatosDevolucion> {
+  const tokenResuelto = resolverToken(token);
+  const query = new URLSearchParams();
+  if (parametros.q?.trim()) query.set('q', parametros.q.trim());
+  if (parametros.reclamoId !== undefined) query.set('reclamo_id', String(parametros.reclamoId));
+  if (parametros.limite !== undefined) query.set('limite', String(parametros.limite));
+  if (parametros.cursorId !== undefined) query.set('cursor_id', String(parametros.cursorId));
+  return clienteHttp.get<PaginaCandidatosDevolucion>(
+    `/administradores/reportes/${encodeURIComponent(String(id))}/candidatos-devolucion${query.toString() ? `?${query}` : ''}`,
+    tokenResuelto,
+    signal,
+  );
+}
+
+export async function buscarReceptoresSugeridos(
+  id: number | string,
+  q: string,
+  limite = 10,
+  token?: string | null,
+  signal?: AbortSignal,
+): Promise<RespuestaReceptoresSugeridos> {
+  const parametros = new URLSearchParams({ q, limite: String(limite) });
+  const tokenResuelto = resolverToken(token);
+  return clienteHttp.get<RespuestaReceptoresSugeridos>(
+    `/administradores/reportes/${encodeURIComponent(String(id))}/receptores-sugeridos?${parametros}`,
+    tokenResuelto,
+    signal,
+  );
+}
+
 export async function obtenerCandidatosCierre(
   id: number | string,
   busqueda?: string,
   token?: string | null,
+  signal?: AbortSignal,
 ): Promise<readonly CandidatoCierreReporte[]> {
   const tokenResuelto = resolverToken(token);
   const params = busqueda && busqueda.trim() !== ''
@@ -141,6 +181,7 @@ export async function obtenerCandidatosCierre(
   return clienteHttp.get<readonly CandidatoCierreReporte[]>(
     `/administradores/reportes/${encodeURIComponent(String(id))}/candidatos-cierre${params}`,
     tokenResuelto,
+    signal,
   );
 }
 
@@ -219,4 +260,6 @@ export const servicioReportes = Object.freeze({
   archivarReporte,
   reactivarReporte,
   obtenerTrazaReporte,
+  obtenerCandidatosDevolucion,
+  buscarReceptoresSugeridos,
 });
