@@ -1,0 +1,37 @@
+export const finduTheme = {
+  colors: {
+    brand: '#FF4B00',
+    brandHover: '#E04000',
+    brandSoft: '#FFF0E8',
+    dark: '#0B0C0E',
+    darkCard: '#1A1C20',
+    onDark: '#FFFFFF',
+    onDarkMuted: '#C5CAD3',
+    page: '#F8F9FA',
+    card: '#FFFFFF',
+    text: '#111215',
+    muted: '#5E6472',
+    border: '#E9ECEF',
+    borderDark: 'rgba(255,255,255,0.08)',
+    success: '#15803D',
+    warning: '#B45309',
+    error: '#B91C1C',
+    info: '#2563EB',
+    successSoft: '#ECFDF3',
+    errorSoft: '#FEF2F2',
+    neutralSoft: '#F1F3F5',
+    imagePlaceholder: '#F3F4F6',
+    overlay: 'rgba(11,12,14,0.92)',
+  },
+  spacing: { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, '2xl': 32, '3xl': 48 },
+  radius: { input: 12, card: 20, cardIncremento2: 16, panel: 24, pill: 9999 },
+  states: {
+    perdido: { label: 'Perdido', color: '#B91C1C', background: '#FEF2F2' },
+    encontrado: { label: 'Encontrado', color: '#15803D', background: '#ECFDF3' },
+    en_servicios: { label: 'En servicios', color: '#B45309', background: '#FFF7ED' },
+    devuelto: { label: 'Devuelto', color: '#2563EB', background: '#EFF6FF' },
+    donado: { label: 'Donado', color: '#5E6472', background: '#F1F3F5' },
+  },
+} as const;
+
+export type EstadoReporte = keyof typeof finduTheme.states;

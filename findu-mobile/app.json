@@ -31,7 +31,7 @@
     "experiments": {
       "tsconfigPaths": true
     },
-    "plugins": ["expo-secure-store"],
+    "plugins": ["expo-secure-store", "expo-font"],
     "extra": {
       "eas": {
         "projectId": "22d0f6f7-b3da-4741-87e5-a659259465d9"
