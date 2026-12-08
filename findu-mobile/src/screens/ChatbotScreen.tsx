@@ -8,18 +8,20 @@ import {
   SafeAreaView,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 
 import ChatBubble from '@/components/ChatBubble';
+import MaterialSymbolIcon from '@/components/MaterialSymbolIcon';
 import {
   enviarMensajeChatbot,
   obtenerMensajeErrorChatbot,
   type MensajeHistorialChatbot,
   type PosibleCoincidencia,
 } from '@/services/chatbotService';
+import { finduTheme } from '@/theme/finduTheme';
 
 type ElementoConversacion =
   | {
@@ -172,23 +174,38 @@ export default function ChatbotScreen({ navigation }: { navigation: any }) {
             onPress={() => navigation.navigate('ItemDetails', { id: reporte.id })}
             accessibilityRole="button"
             accessibilityLabel={`Posible coincidencia: ${reporte.titulo}. Ver detalle público`}
-            className="min-h-24 rounded-[20px] border border-[#E9ECEF] bg-white p-4"
-            style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}>
-            <View className="self-start rounded-full bg-[#FFF0E8] px-3 py-1">
-              <Text className="text-xs font-bold uppercase tracking-wide text-[#111215]">
+            className="min-h-24 rounded-2xl border p-4"
+            style={({ pressed }) => ({
+              borderColor: finduTheme.colors.border,
+              backgroundColor: finduTheme.colors.card,
+              opacity: pressed ? 0.72 : 1,
+            })}>
+            <View
+              className="self-start rounded-full px-3 py-1"
+              style={{ backgroundColor: finduTheme.colors.brandSoft }}>
+              <Text
+                className="text-xs font-bold uppercase tracking-wide"
+                style={{ color: finduTheme.colors.brand }}>
                 Posible coincidencia
               </Text>
             </View>
-            <Text className="mt-3 text-lg font-bold text-[#111215]">{reporte.titulo}</Text>
-            <Text className="mt-1 text-sm text-[#5E6472]">
+            <Text className="mt-3 text-lg font-bold" style={{ color: finduTheme.colors.text }}>
+              {reporte.titulo}
+            </Text>
+            <Text className="mt-1 text-sm" style={{ color: finduTheme.colors.muted }}>
               {reporte.categoria_nombre} · {reporte.campus}
             </Text>
-            <Text className="mt-2 text-sm leading-5 text-[#111215]" numberOfLines={3}>
+            <Text
+              className="mt-2 text-sm leading-5"
+              style={{ color: finduTheme.colors.text }}
+              numberOfLines={3}>
               {reporte.descripcion}
             </Text>
             <View className="mt-3 min-h-11 flex-row items-center">
-              <Text className="font-bold text-[#E04000]">Ver detalle público</Text>
-              <Ionicons name="arrow-forward" size={18} color="#E04000" />
+              <Text className="font-bold" style={{ color: finduTheme.colors.brandHover }}>
+                Ver detalle público
+              </Text>
+              <MaterialSymbolIcon name="chevron_right" size={20} color={finduTheme.colors.muted} />
             </View>
           </Pressable>
         ))}
@@ -199,19 +216,32 @@ export default function ChatbotScreen({ navigation }: { navigation: any }) {
   const caracteresRestantes = 500 - entrada.length;
 
   return (
-    <SafeAreaView className="flex-1 bg-[#F8F9FA]">
+    <SafeAreaView className="flex-1" style={{ backgroundColor: finduTheme.colors.page }}>
       <KeyboardAvoidingView
         className="flex-1"
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View className="bg-[#0B0C0E] px-5 pb-5 pt-4">
+        <View
+          className="border-b px-4 py-3"
+          style={{
+            borderColor: finduTheme.colors.border,
+            backgroundColor: finduTheme.colors.card,
+          }}>
           <View className="flex-row items-center">
-            <View className="mr-3 h-11 w-11 items-center justify-center rounded-full bg-[#FF4B00]">
-              <Ionicons name="chatbubble-ellipses" size={23} color="#0B0C0E" />
+            <View
+              className="mr-3 h-10 w-10 items-center justify-center rounded-xl"
+              style={{ backgroundColor: finduTheme.colors.brand }}>
+              <MaterialSymbolIcon name="smart_toy" size={22} color={finduTheme.colors.onDark} />
             </View>
             <View className="flex-1">
-              <Text className="text-2xl font-extrabold text-white">Asistente FindU</Text>
-              <Text className="mt-1 text-sm text-[#C5CAD3]">
-                Orientación y posibles coincidencias
+              <Text
+                className="text-[18px] font-bold leading-6"
+                style={{ color: finduTheme.colors.text }}>
+                Asistente
+              </Text>
+              <Text
+                className="mt-0.5 text-[13px] leading-[18px]"
+                style={{ color: finduTheme.colors.muted }}>
+                Guía para encontrar tus objetos
               </Text>
             </View>
           </View>
@@ -227,48 +257,117 @@ export default function ChatbotScreen({ navigation }: { navigation: any }) {
           ListFooterComponent={
             enviando ? (
               <View
-                className="mb-3 flex-row items-center self-start rounded-2xl border border-[#E9ECEF] bg-white px-4 py-3"
+                className="mb-3 flex-row items-center self-start rounded-2xl border px-4 py-3"
+                style={{
+                  borderColor: finduTheme.colors.border,
+                  backgroundColor: finduTheme.colors.card,
+                }}
                 accessibilityLabel="El asistente está analizando">
-                <ActivityIndicator size="small" color="#FF4B00" />
-                <Text className="ml-2 text-sm text-[#5E6472]">Analizando…</Text>
+                <ActivityIndicator size="small" color={finduTheme.colors.brand} />
+                <Text className="ml-2 text-sm" style={{ color: finduTheme.colors.muted }}>
+                  Analizando…
+                </Text>
               </View>
             ) : null
           }
         />
 
-        <View className="border-t border-[#E9ECEF] bg-white px-4 pb-3 pt-3">
-          <View className="flex-row items-end">
+        <View
+          style={{
+            width: '100%',
+            flexShrink: 0,
+            borderTopWidth: 1,
+            borderTopColor: finduTheme.colors.border,
+            paddingHorizontal: 16,
+            paddingTop: 12,
+            paddingBottom: 12,
+            backgroundColor: finduTheme.colors.card,
+          }}>
+          <View
+            style={{
+              alignItems: 'flex-end',
+              flexDirection: 'row',
+              gap: 8,
+              minWidth: 0,
+              width: '100%',
+            }}>
             <TextInput
               value={entrada}
               onChangeText={(texto) => setEntrada(texto.slice(0, 500))}
-              placeholder="Describe el objeto o pregunta sobre FindU"
-              placeholderTextColor="#5E6472"
+              placeholder="Describe el objeto"
+              placeholderTextColor={finduTheme.colors.muted}
               multiline
               maxLength={500}
               editable={!enviando}
               accessibilityLabel="Mensaje para el asistente FindU"
-              className="mr-3 max-h-28 min-h-12 flex-1 rounded-xl border border-[#E9ECEF] bg-[#F8F9FA] px-4 py-3 text-base text-[#111215]"
+              style={{
+                width: 0,
+                minWidth: 0,
+                minHeight: 48,
+                maxHeight: 112,
+                flexBasis: 0,
+                flexGrow: 1,
+                flexShrink: 1,
+                borderColor: finduTheme.colors.border,
+                borderWidth: 1,
+                borderRadius: finduTheme.radius.input,
+                backgroundColor: finduTheme.colors.page,
+                color: finduTheme.colors.text,
+                fontSize: 16,
+                lineHeight: 20,
+                paddingHorizontal: 16,
+                paddingVertical: 12,
+                textAlignVertical: 'top',
+              }}
               onSubmitEditing={() => void enviar()}
               blurOnSubmit={false}
             />
-            <Pressable
+            <TouchableOpacity
               onPress={() => void enviar()}
               disabled={enviando || entrada.trim().length === 0}
+              activeOpacity={0.72}
               accessibilityRole="button"
               accessibilityLabel="Enviar mensaje"
               accessibilityState={{ disabled: enviando || entrada.trim().length === 0 }}
-              className="h-12 w-12 items-center justify-center rounded-full bg-[#FF4B00]"
-              style={({ pressed }) => ({
-                opacity: enviando || entrada.trim().length === 0 ? 0.45 : pressed ? 0.72 : 1,
-              })}>
-              <Ionicons name="send" size={21} color="#0B0C0E" />
-            </Pressable>
+              style={{
+                width: 96,
+                minWidth: 96,
+                height: 48,
+                flexShrink: 0,
+                flexGrow: 0,
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexDirection: 'row',
+                gap: 8,
+                paddingHorizontal: 12,
+                borderRadius: finduTheme.radius.input,
+                backgroundColor: finduTheme.colors.brand,
+              }}>
+              <Text
+                style={{
+                  color: finduTheme.colors.onDark,
+                  fontSize: 14,
+                  lineHeight: 20,
+                  fontWeight: '600',
+                }}>
+                Enviar
+              </Text>
+              <MaterialSymbolIcon
+                name="send"
+                size={20}
+                color={finduTheme.colors.onDark}
+                accessible={false}
+              />
+            </TouchableOpacity>
           </View>
           <Text
-            className={`mt-1 text-right text-xs ${caracteresRestantes < 40 ? 'text-red-700' : 'text-[#5E6472]'}`}>
+            className="mt-1 text-right text-xs"
+            style={{
+              color: caracteresRestantes < 40 ? finduTheme.colors.error : finduTheme.colors.muted,
+            }}>
             {caracteresRestantes} caracteres
           </Text>
-          <Text className="mt-1 text-xs leading-4 text-[#5E6472]">
+          <Text className="mt-1 text-xs leading-4" style={{ color: finduTheme.colors.muted }}>
             Las sugerencias no confirman propiedad. La conversación se limpia al salir.
           </Text>
         </View>

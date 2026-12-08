@@ -7,7 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import MaterialSymbolIcon from '@/components/MaterialSymbolIcon';
 import { useAuth } from '@/context/AuthContext';
 import {
   listarNotificaciones,
@@ -16,10 +16,11 @@ import {
   type Notificacion,
 } from '@/services/notificationService';
 import { formatearFechaHoraVisible } from '@/utils/calendar';
+import { finduTheme } from '@/theme/finduTheme';
 
-const BRAND = '#FF4B00';
-const INK = '#0B0C0E';
-const MUTED = '#5E6472';
+const BRAND = finduTheme.colors.brand;
+const INK = finduTheme.colors.dark;
+const MUTED = finduTheme.colors.muted;
 
 function etiquetaTipo(tipo: string): string {
   if (tipo === 'coincidencia') {
@@ -168,20 +169,22 @@ const NotificationScreen = ({ navigation }: any) => {
         activeOpacity={0.75}
         className="mb-3 rounded-2xl border bg-white p-4"
         style={{
-          borderColor: item.leido ? '#E9ECEF' : BRAND,
+          borderColor: item.leido ? finduTheme.colors.border : BRAND,
           borderLeftWidth: item.leido ? 1 : 4,
         }}>
         <View className="flex-row items-start">
           <View
             className="mr-3 h-11 w-11 items-center justify-center rounded-full"
-            style={{ backgroundColor: item.leido ? '#F1F3F5' : '#FFF0E8' }}>
+            style={{
+              backgroundColor: item.leido
+                ? finduTheme.colors.neutralSoft
+                : finduTheme.colors.brandSoft,
+            }}>
             {abriendo ? (
               <ActivityIndicator size="small" color={BRAND} />
             ) : (
-              <Ionicons
-                name={
-                  item.tipo === 'coincidencia' ? 'git-compare-outline' : 'notifications-outline'
-                }
+              <MaterialSymbolIcon
+                name="notifications"
                 size={22}
                 color={item.leido ? MUTED : BRAND}
               />
@@ -206,7 +209,7 @@ const NotificationScreen = ({ navigation }: any) => {
             <View className="mt-3 flex-row flex-wrap items-center">
               <Text
                 className="mr-2 rounded-full px-3 py-1 text-xs font-semibold capitalize"
-                style={{ backgroundColor: '#FFF0E8', color: INK }}>
+                style={{ backgroundColor: finduTheme.colors.brandSoft, color: INK }}>
                 {etiquetaTipo(item.tipo)}
               </Text>
               <Text className="py-1 text-xs" style={{ color: MUTED }}>
@@ -223,21 +226,24 @@ const NotificationScreen = ({ navigation }: any) => {
   };
 
   return (
-    <View className="flex-1 bg-gray-50">
-      <View className="flex-row items-center border-b border-gray-200 bg-white px-4 py-3">
+    <View className="flex-1" style={{ backgroundColor: finduTheme.colors.page }}>
+      <View
+        className="flex-row items-center border-b px-4"
+        style={{
+          height: 56,
+          borderColor: finduTheme.colors.border,
+          backgroundColor: finduTheme.colors.card,
+        }}>
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel="Volver"
           onPress={() => navigation.goBack()}
           className="h-12 w-12 items-center justify-center rounded-full">
-          <Ionicons name="chevron-back" size={24} color={INK} />
+          <MaterialSymbolIcon name="arrow_back" size={24} color={INK} />
         </TouchableOpacity>
         <View className="flex-1">
-          <Text className="text-2xl font-extrabold" style={{ color: INK }}>
+          <Text className="text-[16px] font-bold leading-[22px]" style={{ color: INK }}>
             Notificaciones
-          </Text>
-          <Text className="text-sm" style={{ color: MUTED }}>
-            Actualizaciones de tus reportes
           </Text>
         </View>
         <TouchableOpacity
@@ -250,7 +256,7 @@ const NotificationScreen = ({ navigation }: any) => {
           {refreshing ? (
             <ActivityIndicator size="small" color={BRAND} />
           ) : (
-            <Ionicons name="refresh-outline" size={23} color={INK} />
+            <MaterialSymbolIcon name="refresh" size={23} color={INK} />
           )}
         </TouchableOpacity>
       </View>
@@ -258,15 +264,21 @@ const NotificationScreen = ({ navigation }: any) => {
       {aviso ? (
         <View
           accessibilityRole="alert"
-          className="mx-4 mt-4 flex-row items-center rounded-xl border border-amber-200 bg-amber-50 p-3">
-          <Ionicons name="information-circle-outline" size={22} color="#B45309" />
-          <Text className="ml-2 flex-1 text-sm text-amber-900">{aviso}</Text>
+          className="mx-4 mt-4 flex-row items-center rounded-xl border p-3"
+          style={{
+            borderColor: finduTheme.colors.warning,
+            backgroundColor: finduTheme.colors.brandSoft,
+          }}>
+          <MaterialSymbolIcon name="info" size={22} color={finduTheme.colors.warning} />
+          <Text className="ml-2 flex-1 text-sm" style={{ color: finduTheme.colors.warning }}>
+            {aviso}
+          </Text>
           <TouchableOpacity
             accessibilityRole="button"
             accessibilityLabel="Cerrar aviso"
             onPress={() => setAviso(null)}
             className="h-11 w-11 items-center justify-center">
-            <Ionicons name="close" size={20} color="#B45309" />
+            <MaterialSymbolIcon name="close" size={20} color={finduTheme.colors.warning} />
           </TouchableOpacity>
         </View>
       ) : null}
@@ -280,7 +292,7 @@ const NotificationScreen = ({ navigation }: any) => {
         </View>
       ) : error && notificaciones.length === 0 ? (
         <View className="flex-1 items-center justify-center px-6">
-          <Ionicons name="cloud-offline-outline" size={52} color={MUTED} />
+          <MaterialSymbolIcon name="cloud_off" size={52} color={MUTED} />
           <Text className="mt-4 text-center text-base" style={{ color: MUTED }}>
             {error}
           </Text>
@@ -313,7 +325,7 @@ const NotificationScreen = ({ navigation }: any) => {
           }
           ListEmptyComponent={
             <View className="flex-1 items-center justify-center px-6">
-              <Ionicons name="notifications-off-outline" size={52} color={MUTED} />
+              <MaterialSymbolIcon name="notifications_off" size={52} color={MUTED} />
               <Text className="mt-4 text-center text-lg font-bold" style={{ color: INK }}>
                 No tienes notificaciones
               </Text>
@@ -326,7 +338,10 @@ const NotificationScreen = ({ navigation }: any) => {
             notificaciones.length > 0 ? (
               <View className="items-center pb-4 pt-2">
                 {error ? (
-                  <Text accessibilityRole="alert" className="mb-3 text-center text-sm text-red-700">
+                  <Text
+                    accessibilityRole="alert"
+                    className="mb-3 text-center text-sm"
+                    style={{ color: finduTheme.colors.error }}>
                     {error}
                   </Text>
                 ) : null}

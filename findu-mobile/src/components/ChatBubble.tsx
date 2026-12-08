@@ -1,5 +1,6 @@
 import React from 'react';
 import { Text, View } from 'react-native';
+import { finduTheme } from '@/theme/finduTheme';
 
 interface ChatBubbleProps {
   rol: 'usuario' | 'asistente';
@@ -13,17 +14,27 @@ export default function ChatBubble({ rol, contenido, esError = false }: ChatBubb
   return (
     <View
       className={`mb-3 max-w-[86%] rounded-2xl px-4 py-3 ${
-        esUsuario
-          ? 'self-end rounded-br-md bg-[#FF4B00]'
-          : esError
-            ? 'self-start rounded-bl-md border border-red-200 bg-red-50'
-            : 'self-start rounded-bl-md border border-[#E9ECEF] bg-white'
+        esUsuario ? 'self-end rounded-br-md' : 'self-start rounded-bl-md'
       }`}
+      style={{
+        backgroundColor: esUsuario
+          ? finduTheme.colors.brandSoft
+          : esError
+            ? finduTheme.colors.errorSoft
+            : finduTheme.colors.card,
+        borderColor: !esUsuario
+          ? esError
+            ? finduTheme.colors.error
+            : finduTheme.colors.border
+          : undefined,
+        borderWidth: !esUsuario ? 1 : 0,
+      }}
       accessibilityLabel={`${esUsuario ? 'Tú' : 'Asistente'}: ${contenido}`}>
       <Text
-        className={`text-base leading-6 ${
-          esError ? 'text-red-800' : esUsuario ? 'text-[#0B0C0E]' : 'text-[#111215]'
-        }`}>
+        className="text-base leading-6"
+        style={{
+          color: esError ? finduTheme.colors.error : finduTheme.colors.text,
+        }}>
         {contenido}
       </Text>
     </View>

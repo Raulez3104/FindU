@@ -1,6 +1,7 @@
 import React from 'react';
-import { ScrollView, TouchableOpacity, Text } from 'react-native';
+import { View, TouchableOpacity, Text } from 'react-native';
 import { TabType } from '@/types';
+import { finduTheme } from '@/theme/finduTheme';
 
 interface CategoryTabsProps {
   selected: TabType;
@@ -8,31 +9,37 @@ interface CategoryTabsProps {
 }
 
 const CategoryTabs: React.FC<CategoryTabsProps> = ({ selected, onSelect }) => {
-  const tabs: TabType[] = [
-    'Todos',
-    'Biblioteca',
-    'Cafetería',
-    'Aula',
-    'Laboratorio',
-    'Anfiteatro',
-    'Otros',
-  ];
+  const tabs: TabType[] = ['Todos', 'Perdidos', 'Encontrados'];
 
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} className="px-4 py-4">
-      {tabs.map((tab) => (
-        <TouchableOpacity
-          key={tab}
-          onPress={() => onSelect(tab)}
-          className={`mr-3 rounded-full px-6 py-3 ${
-            selected === tab ? 'bg-[#fb8500]' : 'bg-white'
-          }`}>
-          <Text className={`font-semibold ${selected === tab ? 'text-white' : 'text-gray-700'}`}>
-            {tab}
-          </Text>
-        </TouchableOpacity>
-      ))}
-    </ScrollView>
+    <View style={{ marginBottom: 16, paddingHorizontal: 16 }}>
+      <View className="flex-row border-b" style={{ borderColor: finduTheme.colors.border }}>
+        {tabs.map((tab) => (
+          <TouchableOpacity
+            key={tab}
+            onPress={() => onSelect(tab)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: selected === tab }}
+            accessibilityLabel={`Filtrar por ${tab}`}
+            className="flex-1 items-center justify-center border-b-2 px-2"
+            style={{
+              minHeight: 44,
+              borderBottomColor: selected === tab ? finduTheme.colors.brand : 'transparent',
+            }}>
+            <Text
+              className={selected === tab ? 'font-semibold' : 'font-medium'}
+              style={{
+                color: selected === tab ? finduTheme.colors.brand : finduTheme.colors.muted,
+                fontSize: 14,
+                lineHeight: 20,
+                fontWeight: selected === tab ? '600' : '500',
+              }}>
+              {tab}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    </View>
   );
 };
 

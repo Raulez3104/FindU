@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Modal,
   Platform,
@@ -9,20 +10,76 @@ import {
   Text,
   TouchableOpacity,
   View,
-  Alert,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
+import MaterialSymbolIcon from '@/components/MaterialSymbolIcon';
+import StatusBadge from '@/components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { obtenerPerfil, type UsuarioPerfil } from '../services/userService';
+import { obtenerReportesUsuario, type ReportePropio } from '../services/reportService';
 import {
-  desactivarReporte,
-  obtenerReportesUsuario,
-  reactivarReporte,
-  esEstadoOperativoElegible,
-  type ReportePropio,
-} from '../services/reportService';
-import { formatearFechaHoraVisible } from '../utils/calendar';
+  agruparReportesPorDia,
+  cambiarSemana,
+  DIAS_SEMANA,
+  fechaISO,
+  formatearFechaHoraVisible,
+  MESES,
+  semanaDeFecha,
+} from '../utils/calendar';
+import { finduTheme } from '../theme/finduTheme';
+
+function fechaHoyLocal(): string {
+  const hoy = new Date();
+  return fechaISO(hoy.getFullYear(), hoy.getMonth() + 1, hoy.getDate());
+}
+
+function formatearMes(fecha: string): string {
+  const [anio, mes] = fecha.split('-');
+  const nombreMes = MESES[Number(mes) - 1] ?? '';
+  return `${nombreMes.charAt(0).toUpperCase()}${nombreMes.slice(1)} ${anio}`;
+}
+
+function formatearDiaSeleccionado(fecha: string): string {
+  const [, mes, dia] = fecha.split('-');
+  const nombreMes = MESES[Number(mes) - 1] ?? '';
+  return `Publicaciones del ${Number(dia)} ${nombreMes.slice(0, 3)}`;
+}
+
+function formatearHoraPublicacion(fecha: string): string {
+  const coincidencia = /^(?:\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(fecha.trim());
+  return coincidencia?.[1] ?? formatearFechaHoraVisible(fecha);
+}
+
+function estadoCanonico(estado: string, fallback?: string): string {
+  const normalizado = estado.trim().toLowerCase().replace(/\s+/g, '_');
+  if (['perdido', 'encontrado', 'en_servicios', 'devuelto', 'donado'].includes(normalizado)) {
+    return normalizado;
+  }
+  const tipoNormalizado = fallback?.trim().toLowerCase().replace(/\s+/g, '_');
+  return tipoNormalizado === 'perdido' || tipoNormalizado === 'encontrado'
+    ? tipoNormalizado
+    : 'Estado no disponible';
+}
+
+function resumenActivos(reportes: ReportePropio[]): string {
+  const activos = reportes.filter((reporte) => reporte.activo);
+  const desglose = [
+    ['en_servicios', 'en servicios'],
+    ['perdido', 'perdido'],
+    ['encontrado', 'encontrado'],
+    ['devuelto', 'devuelto'],
+    ['donado', 'donado'],
+  ]
+    .map(([estado, etiqueta]) => {
+      const cantidad = activos.filter(
+        (reporte) => estadoCanonico(reporte.estado) === estado
+      ).length;
+      return cantidad > 0 ? `${cantidad} ${etiqueta}` : null;
+    })
+    .filter(Boolean);
+
+  return desglose.join(' · ') || '0 reportes activos';
+}
 
 const ProfileScreen = ({ navigation }: any) => {
   const { user, logout } = useAuth();
@@ -33,7 +90,9 @@ const ProfileScreen = ({ navigation }: any) => {
   const [error, setError] = useState<string | null>(null);
   const [logoutLoading, setLogoutLoading] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
-  const [visibilidadEnviando, setVisibilidadEnviando] = useState<number | null>(null);
+  const [imagenesFallidas, setImagenesFallidas] = useState<Set<string>>(() => new Set());
+  const [semanaBase, setSemanaBase] = useState(() => new Date());
+  const [diaSeleccionado, setDiaSeleccionado] = useState(fechaHoyLocal);
 
   const cargarPerfilYReportes = useCallback(
     async (esRefresco = false) => {
@@ -42,14 +101,9 @@ const ProfileScreen = ({ navigation }: any) => {
         setRefreshing(false);
         return;
       }
-
-      if (esRefresco) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
+      if (esRefresco) setRefreshing(true);
+      else setLoading(true);
       setError(null);
-
       try {
         const [perfilCargado, reportesCargados] = await Promise.all([
           obtenerPerfil(user.id),
@@ -74,10 +128,6 @@ const ProfileScreen = ({ navigation }: any) => {
     }, [cargarPerfilYReportes])
   );
 
-  const onRefresh = () => {
-    void cargarPerfilYReportes(true);
-  };
-
   const cerrarSesion = async () => {
     setLogoutLoading(true);
     try {
@@ -94,61 +144,40 @@ const ProfileScreen = ({ navigation }: any) => {
       setShowConfirmModal(true);
       return;
     }
-
-    Alert.alert(
-      'Cerrar sesión',
-      '¿Estás seguro que deseas cerrar sesión?',
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Cerrar sesión',
-          style: 'destructive',
-          onPress: () => void cerrarSesion(),
-        },
-      ],
-      { cancelable: true }
-    );
+    Alert.alert('Cerrar sesión', '¿Estás seguro que deseas cerrar sesión?', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Cerrar sesión', style: 'destructive', onPress: () => void cerrarSesion() },
+    ]);
   };
 
-  const cambiarVisibilidad = (reporte: ReportePropio) => {
-    if (!esEstadoOperativoElegible(reporte.estado) || visibilidadEnviando !== null) {
-      return;
-    }
-    const reactivar = reporte.visibilidad === 'desactivado';
-    Alert.alert(
-      reactivar ? 'Reactivar reporte' : 'Desactivar reporte',
-      reactivar
-        ? 'Volverá a estar visible para la comunidad.'
-        : 'Dejará de estar visible públicamente.',
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: reactivar ? 'Reactivar' : 'Desactivar',
-          style: reactivar ? 'default' : 'destructive',
-          onPress: () => {
-            setVisibilidadEnviando(reporte.id);
-            const operacion = reactivar ? reactivarReporte : desactivarReporte;
-            void operacion(reporte.id)
-              .then(() => cargarPerfilYReportes(true))
-              .catch(() => setError('No se pudo cambiar la visibilidad del reporte.'))
-              .finally(() => setVisibilidadEnviando(null));
-          },
-        },
-      ]
-    );
-  };
-
-  const nombre = perfil?.nombre ?? user?.nombre ?? 'Usuario';
+  const nombre = perfil?.nombre ?? user?.nombre ?? 'Estudiante';
   const correo = perfil?.correo ?? user?.correo ?? '';
   const foto = perfil?.foto ?? user?.foto ?? null;
-  const activos = reports.filter((reporte) => reporte.activo).length;
-  const archivados = reports.length - activos;
+  const semana = semanaDeFecha(semanaBase);
+  const reportesPorDia = agruparReportesPorDia(reports);
+  const reportesDelDia = reportesPorDia.get(diaSeleccionado) ?? [];
+  const seleccionarSemana = (delta: number) => {
+    const nueva = cambiarSemana(semanaBase, delta);
+    setSemanaBase(new Date(`${nueva.inicio}T12:00:00`));
+    setDiaSeleccionado(nueva.inicio);
+  };
+  const irADetalle = (reporte: ReportePropio) =>
+    navigation?.navigate('ItemDetails', {
+      id: reporte.id,
+      modo: 'propio',
+      usuarioId: user?.id,
+    });
 
   return (
     <ScrollView
-      className="flex-1 bg-gray-50"
+      className="flex-1"
+      style={{ backgroundColor: finduTheme.colors.page }}
+      contentContainerStyle={{ paddingBottom: 112 }}
       refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#fb8500" />
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => void cargarPerfilYReportes(true)}
+        />
       }>
       <Modal
         visible={showConfirmModal}
@@ -156,7 +185,7 @@ const ProfileScreen = ({ navigation }: any) => {
         animationType="fade"
         onRequestClose={() => setShowConfirmModal(false)}>
         <View className="flex-1 items-center justify-center bg-black/50">
-          <View className="w-11/12 max-w-md rounded-lg bg-white p-6">
+          <View className="w-11/12 max-w-md rounded-xl bg-white p-6">
             <Text className="mb-2 text-lg font-bold">Cerrar sesión</Text>
             <Text className="mb-4 text-gray-700">¿Estás seguro que deseas cerrar sesión?</Text>
             <View className="flex-row justify-end">
@@ -170,7 +199,8 @@ const ProfileScreen = ({ navigation }: any) => {
                   setShowConfirmModal(false);
                   void cerrarSesion();
                 }}
-                className="rounded bg-red-500 px-4 py-2">
+                className="rounded px-4 py-2"
+                style={{ backgroundColor: finduTheme.colors.error }}>
                 <Text className="text-white">Cerrar sesión</Text>
               </TouchableOpacity>
             </View>
@@ -178,164 +208,314 @@ const ProfileScreen = ({ navigation }: any) => {
         </View>
       </Modal>
 
-      <View className="flex-row items-center border-b border-gray-200 bg-white px-4 py-3">
-        <Text className="flex-1 text-center text-xl font-bold">Perfil</Text>
-        <TouchableOpacity onPress={handleLogout} disabled={logoutLoading}>
-          {logoutLoading ? (
-            <ActivityIndicator size="small" color="red" />
-          ) : (
-            <Ionicons name="log-out-outline" size={24} color="red" />
-          )}
-        </TouchableOpacity>
-      </View>
-
-      <View className="items-center bg-white pb-6 pt-8">
-        {foto ? (
-          <Image
-            source={{ uri: foto }}
-            className="mb-4 h-36 w-36 rounded-full"
-            resizeMode="cover"
-          />
-        ) : (
-          <View className="mb-4 h-36 w-36 items-center justify-center rounded-full bg-amber-100">
-            <Ionicons name="person" size={64} color="#fb8500" />
-          </View>
-        )}
-        <Text className="mb-1 text-2xl font-bold text-gray-900">{nombre}</Text>
-        <Text className="mb-1 text-base text-gray-500">{correo}</Text>
-        <Text className="text-sm text-gray-400">ID: {user?.id ?? ''}</Text>
-      </View>
-
-      <View className="px-4 py-6">
-        <Text className="mb-4 text-xl font-bold text-gray-900">Estadísticas</Text>
-        <View className="flex-row justify-between">
-          <View className="mr-2 flex-1 items-center rounded-2xl bg-white p-5">
-            <Text className="mb-1 text-4xl font-bold text-[#fb8500]">{reports.length}</Text>
-            <Text className="text-center text-sm text-gray-500">Reportes{'\n'}publicados</Text>
-          </View>
-          <View className="mx-2 flex-1 items-center rounded-2xl bg-white p-5">
-            <Text className="mb-1 text-4xl font-bold text-[#fb8500]">{activos}</Text>
-            <Text className="text-center text-sm text-gray-500">Reportes{'\n'}activos</Text>
-          </View>
-          <View className="ml-2 flex-1 items-center rounded-2xl bg-white p-5">
-            <Text className="mb-1 text-4xl font-bold text-[#fb8500]">{archivados}</Text>
-            <Text className="text-center text-sm text-gray-500">Reportes{'\n'}archivados</Text>
-          </View>
+      <View
+        className="border-b bg-white px-4"
+        style={{ borderBottomColor: finduTheme.colors.border }}>
+        <View className="h-14 flex-row items-center justify-between">
+          <Text
+            className="text-[16px] font-bold leading-[22px]"
+            style={{ color: finduTheme.colors.text }}>
+            Perfil
+          </Text>
+          <View className="w-11" />
         </View>
-      </View>
-
-      <View className="px-4 pb-24">
-        <View className="mb-4 flex-row items-center justify-between">
-          <Text className="text-xl font-bold text-gray-900">Mis reportes</Text>
-          {reports.length > 0 && (
-            <View className="rounded-full bg-orange-100 px-3 py-1">
-              <Text className="text-sm font-semibold text-[#fb8500]">{reports.length}</Text>
+        <View className="flex-row items-center gap-3.5 pb-5 pt-2">
+          {foto ? (
+            <Image
+              source={{ uri: foto }}
+              className="h-12 w-12 rounded-full border"
+              style={{ borderColor: finduTheme.colors.border }}
+              resizeMode="cover"
+            />
+          ) : (
+            <View
+              className="h-12 w-12 items-center justify-center rounded-full border"
+              style={{
+                backgroundColor: finduTheme.colors.page,
+                borderColor: finduTheme.colors.border,
+              }}>
+              <MaterialSymbolIcon name="person" size={24} color={finduTheme.colors.muted} />
             </View>
           )}
+          <View className="min-w-0 flex-1">
+            <Text
+              className="text-[18px] font-semibold leading-6"
+              style={{ color: finduTheme.colors.text }}
+              numberOfLines={1}>
+              {nombre}
+            </Text>
+            <Text
+              className="text-[13px] leading-[18px]"
+              style={{ color: finduTheme.colors.muted }}
+              numberOfLines={1}>
+              {correo}
+            </Text>
+          </View>
+        </View>
+      </View>
+
+      <View className="gap-5 px-4 pt-5">
+        <View className="flex-row gap-3">
+          <View
+            className="flex-1 gap-1 rounded-xl border bg-white p-3.5"
+            style={{ borderColor: finduTheme.colors.border }}>
+            <Text
+              className="text-[16px] font-bold leading-[22px]"
+              style={{ color: finduTheme.colors.text }}>
+              {reports.length} reporte{reports.length === 1 ? '' : 's'}
+            </Text>
+            <Text className="text-xs leading-4" style={{ color: finduTheme.colors.muted }}>
+              Registrados en FindU
+            </Text>
+          </View>
+          <View
+            className="flex-1 gap-1 rounded-xl border bg-white p-3.5"
+            style={{ borderColor: finduTheme.colors.border }}>
+            <Text
+              className="text-[16px] font-bold leading-[22px]"
+              style={{ color: finduTheme.colors.text }}>
+              Activos
+            </Text>
+            <Text className="text-xs leading-4" style={{ color: finduTheme.colors.muted }}>
+              {resumenActivos(reports)}
+            </Text>
+          </View>
         </View>
 
-        {error ? <Text className="mb-3 text-red-600">{error}</Text> : null}
-
-        {loading ? (
-          <ActivityIndicator size="large" color="#fb8500" />
-        ) : reports.length === 0 ? (
-          <View className="items-center justify-center py-12">
-            <Ionicons name="clipboard-outline" size={48} color="#cbd5e1" />
-            <Text className="mt-4 text-center text-base text-gray-400">
-              No tienes reportes todavía.
+        <View>
+          <View className="mb-2.5 flex-row items-center justify-between px-0.5">
+            <Text className="text-[15px] font-semibold" style={{ color: finduTheme.colors.text }}>
+              Mi actividad
             </Text>
-            <TouchableOpacity
-              onPress={() => navigation?.navigate('Report')}
-              className="mt-6 rounded-full bg-[#fb8500] px-6 py-2">
-              <Text className="font-semibold text-white">Crear reporte</Text>
-            </TouchableOpacity>
+            <View
+              className="flex-row items-center gap-1.5 rounded-lg border bg-white px-2 py-1"
+              style={{ borderColor: finduTheme.colors.border }}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Semana anterior"
+                onPress={() => seleccionarSemana(-1)}
+                className="h-5 w-5 items-center justify-center">
+                <MaterialSymbolIcon name="chevron_left" size={14} color={finduTheme.colors.muted} />
+              </TouchableOpacity>
+              <Text
+                className="min-w-[110px] text-center text-xs font-semibold"
+                style={{ color: finduTheme.colors.text }}>
+                {formatearMes(semana.inicio)}
+              </Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Semana siguiente"
+                onPress={() => seleccionarSemana(1)}
+                className="h-5 w-5 items-center justify-center">
+                <MaterialSymbolIcon
+                  name="chevron_right"
+                  size={14}
+                  color={finduTheme.colors.muted}
+                />
+              </TouchableOpacity>
+            </View>
           </View>
-        ) : (
-          <View className="space-y-3">
-            {reports.map((reporte) => {
-              const ubicacion =
-                reporte.ubicacion_nombre || reporte.ubicacion_otro || 'Sin ubicación';
-              const perdido = reporte.tipo_reporte === 'perdido';
-              return (
-                <TouchableOpacity
-                  key={reporte.id}
-                  onPress={() =>
-                    navigation?.navigate('ItemDetails', {
-                      id: reporte.id,
-                      modo: 'propio',
-                      usuarioId: user?.id,
-                    })
-                  }
-                  className="flex-row items-center rounded-xl border-l-4 bg-white p-4 shadow-sm"
-                  style={{
-                    borderLeftColor: perdido ? '#ef4444' : '#10b981',
-                  }}>
-                  <View
-                    className="mr-3 h-12 w-12 items-center justify-center rounded-full"
-                    style={{
-                      backgroundColor: perdido ? '#fee2e2' : '#dcfce7',
-                    }}>
-                    <Ionicons
-                      name={perdido ? 'alert-circle' : 'checkmark-circle'}
-                      size={28}
-                      color={perdido ? '#ef4444' : '#10b981'}
-                    />
-                  </View>
-
-                  <View className="mr-3 flex-1">
-                    <Text className="mb-1 text-base font-semibold text-gray-900" numberOfLines={1}>
-                      {reporte.titulo}
-                    </Text>
-                    <Text className="text-xs text-gray-500" numberOfLines={1}>
-                      {reporte.categoria_nombre} · {ubicacion}
-                    </Text>
-                    <Text className="mt-1 text-xs text-gray-400">
-                      {formatearFechaHoraVisible(reporte.fecha)}
-                    </Text>
-                  </View>
-
-                  <View className="items-end">
-                    <View className="rounded-full bg-gray-100 px-3 py-1">
-                      <Text className="text-xs font-semibold text-gray-700">{reporte.estado}</Text>
-                    </View>
+          <View
+            className="gap-3.5 rounded-xl border bg-white p-3.5"
+            style={{ borderColor: finduTheme.colors.border }}>
+            <View className="flex-row">
+              {DIAS_SEMANA.map((dia) => (
+                <Text
+                  key={dia}
+                  className="flex-1 text-center text-[11px] font-medium"
+                  style={{ color: finduTheme.colors.muted }}>
+                  {dia.slice(0, 1)}
+                </Text>
+              ))}
+            </View>
+            <View className="flex-row gap-1">
+              {semana.dias.map((dia) => {
+                const seleccionado = dia === diaSeleccionado;
+                const tieneReportes = (reportesPorDia.get(dia)?.length ?? 0) > 0;
+                return (
+                  <TouchableOpacity
+                    key={dia}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Seleccionar ${dia}`}
+                    accessibilityState={{ selected: seleccionado }}
+                    onPress={() => setDiaSeleccionado(dia)}
+                    className="h-10 flex-1 items-center justify-center rounded-lg">
                     <View
-                      className={`mt-1 rounded-full px-3 py-1 ${
-                        reporte.activo ? 'bg-green-50' : 'bg-gray-100'
-                      }`}>
-                      <Text
-                        className={`text-xs font-semibold ${
-                          reporte.activo ? 'text-green-700' : 'text-gray-500'
-                        }`}>
-                        {reporte.visibilidad === 'desactivado'
-                          ? 'Desactivado'
-                          : reporte.visibilidad === 'archivado' || !reporte.activo
-                            ? 'Archivado'
-                            : 'Activo'}
-                      </Text>
-                    </View>
-                    {reporte.visibilidad !== 'archivado' &&
-                    esEstadoOperativoElegible(reporte.estado) ? (
-                      <TouchableOpacity
-                        onPress={() => cambiarVisibilidad(reporte)}
-                        disabled={visibilidadEnviando === reporte.id}
-                        className="mt-2 rounded-full border border-[#fb8500] px-3 py-1">
-                        {visibilidadEnviando === reporte.id ? (
-                          <ActivityIndicator size="small" color="#fb8500" />
-                        ) : (
-                          <Text className="text-xs font-semibold text-[#fb8500]">
-                            {reporte.visibilidad === 'desactivado' ? 'Reactivar' : 'Desactivar'}
-                          </Text>
-                        )}
-                      </TouchableOpacity>
+                      className="absolute inset-0 rounded-lg"
+                      style={{
+                        backgroundColor: seleccionado ? finduTheme.colors.brand : 'transparent',
+                      }}
+                    />
+                    <Text
+                      className="text-[13px] font-semibold"
+                      style={{
+                        color: seleccionado ? finduTheme.colors.onDark : finduTheme.colors.text,
+                      }}>
+                      {Number(dia.slice(-2))}
+                    </Text>
+                    {tieneReportes ? (
+                      <View
+                        className="mt-1 h-1.5 w-1.5 rounded-full"
+                        style={{
+                          backgroundColor: seleccionado
+                            ? finduTheme.colors.onDark
+                            : finduTheme.colors.brand,
+                        }}
+                      />
                     ) : null}
-                  </View>
-
-                  <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
-                </TouchableOpacity>
-              );
-            })}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
-        )}
+          <View className="flex-row items-center justify-between px-0.5 pt-1">
+            <Text className="text-xs font-semibold" style={{ color: finduTheme.colors.muted }}>
+              {formatearDiaSeleccionado(diaSeleccionado)}
+            </Text>
+            <Text className="text-xs font-medium" style={{ color: finduTheme.colors.muted }}>
+              {reportesDelDia.length} registro{reportesDelDia.length === 1 ? '' : 's'}
+            </Text>
+          </View>
+
+          <View
+            className="mt-2 overflow-hidden rounded-xl border bg-white"
+            style={{ borderColor: finduTheme.colors.border }}>
+            {loading ? (
+              <View className="items-center px-4 py-6">
+                <ActivityIndicator color={finduTheme.colors.brand} />
+              </View>
+            ) : error ? (
+              <View className="items-center gap-2 px-4 py-6">
+                <Text className="text-center text-sm" style={{ color: finduTheme.colors.error }}>
+                  {error}
+                </Text>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Reintentar carga del perfil"
+                  onPress={() => void cargarPerfilYReportes(false)}
+                  className="rounded-lg px-4 py-2"
+                  style={{ backgroundColor: finduTheme.colors.brand }}>
+                  <Text className="font-semibold" style={{ color: finduTheme.colors.onDark }}>
+                    Reintentar
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : reportesDelDia.length === 0 ? (
+              <View className="items-center px-4 py-6">
+                <Text className="text-[13px] font-medium" style={{ color: finduTheme.colors.text }}>
+                  Sin publicaciones
+                </Text>
+                <Text className="text-xs" style={{ color: finduTheme.colors.muted }}>
+                  No registraste reportes en esta fecha.
+                </Text>
+              </View>
+            ) : (
+              reportesDelDia.map((reporte, indice) => {
+                const ubicacion =
+                  reporte.ubicacion_nombre ?? reporte.ubicacion_otro ?? 'Sin ubicación';
+                const imageUrl = reporte.imageUrl?.trim() || null;
+                const imageKey = `${reporte.id}:${reporte.imageUrl ?? ''}`;
+                return (
+                  <TouchableOpacity
+                    key={reporte.id}
+                    onPress={() => irADetalle(reporte)}
+                    className={`flex-row items-center justify-between gap-3 px-3.5 py-3 ${
+                      indice > 0 ? 'border-t' : ''
+                    }`}
+                    style={indice > 0 ? { borderTopColor: finduTheme.colors.border } : undefined}>
+                    <View className="min-w-0 flex-1 flex-row items-center gap-3">
+                      <View
+                        className="h-9 w-9 items-center justify-center rounded-lg border"
+                        style={{
+                          backgroundColor: finduTheme.colors.page,
+                          borderColor: finduTheme.colors.border,
+                        }}>
+                        {imageUrl && !imagenesFallidas.has(imageKey) ? (
+                          <Image
+                            source={{ uri: imageUrl }}
+                            className="h-full w-full"
+                            resizeMode="cover"
+                            accessible={false}
+                            onError={() => {
+                              setImagenesFallidas((actuales) => {
+                                const siguiente = new Set(actuales);
+                                siguiente.add(imageKey);
+                                return siguiente;
+                              });
+                            }}
+                          />
+                        ) : (
+                          <MaterialSymbolIcon
+                            name="shopping_bag"
+                            size={16}
+                            color={finduTheme.colors.text}
+                            accessible={false}
+                          />
+                        )}
+                      </View>
+                      <View className="min-w-0 flex-1">
+                        <Text
+                          className="text-sm font-semibold"
+                          style={{ color: finduTheme.colors.text }}
+                          numberOfLines={1}>
+                          {reporte.titulo}
+                        </Text>
+                        <Text
+                          className="text-xs"
+                          style={{ color: finduTheme.colors.muted }}
+                          numberOfLines={1}>
+                          {ubicacion} · {formatearHoraPublicacion(reporte.fecha)}
+                        </Text>
+                      </View>
+                    </View>
+                    <View className="items-end">
+                      <StatusBadge
+                        estado={estadoCanonico(reporte.estado, reporte.tipo_reporte)}
+                        fontWeight="600"
+                        paddingHorizontal={10}
+                        paddingVertical={4}
+                      />
+                    </View>
+                  </TouchableOpacity>
+                );
+              })
+            )}
+          </View>
+        </View>
+
+        <View
+          className="overflow-hidden rounded-xl border bg-white"
+          style={{ borderColor: finduTheme.colors.border }}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Configuración"
+            onPress={() => Alert.alert('Configuración', 'Próximamente')}
+            className="min-h-12 flex-row items-center justify-between px-4 py-3">
+            <View className="flex-row items-center gap-3">
+              <MaterialSymbolIcon name="settings" size={18} color={finduTheme.colors.muted} />
+              <Text className="text-sm font-medium" style={{ color: finduTheme.colors.text }}>
+                Configuración
+              </Text>
+            </View>
+            <MaterialSymbolIcon name="chevron_right" size={18} color={finduTheme.colors.muted} />
+          </TouchableOpacity>
+          <View className="h-px" style={{ backgroundColor: finduTheme.colors.border }} />
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Cerrar sesión"
+            onPress={handleLogout}
+            disabled={logoutLoading}
+            className="min-h-12 flex-row items-center px-4 py-3">
+            {logoutLoading ? (
+              <ActivityIndicator size="small" color={finduTheme.colors.error} />
+            ) : (
+              <MaterialSymbolIcon name="logout" size={18} color={finduTheme.colors.error} />
+            )}
+            <Text className="ml-3 text-sm font-medium" style={{ color: finduTheme.colors.error }}>
+              Cerrar sesión
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
     </ScrollView>
   );

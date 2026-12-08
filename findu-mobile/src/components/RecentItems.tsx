@@ -1,66 +1,116 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, Image } from 'react-native';
-import Icon from 'react-native-vector-icons/Feather';
-import { LostItem, TabType } from '@/types';
-import { formatearFechaHoraVisible, formatearFechaVisible } from '@/utils/calendar';
+import MaterialSymbolIcon from '@/components/MaterialSymbolIcon';
+import { LostItem } from '@/types';
+import StatusBadge from '@/components/StatusBadge';
+import { finduTheme } from '@/theme/finduTheme';
+import { formatearFechaPublicacionInicio, hoyCivilLaPaz } from '@/utils/calendar';
 
 interface RecentItemsProps {
   items: LostItem[];
-  selectedTab: TabType;
   onItemPress?: (id: number, item?: LostItem) => void;
+  onClearFilters?: () => void;
+  loading?: boolean;
 }
 
-const RecentItems: React.FC<RecentItemsProps> = ({ items, selectedTab, onItemPress }) => {
-  const filteredItems = items.filter(
-    (item) =>
-      selectedTab === 'Todos' || item.ubicacion.toLowerCase().includes(selectedTab.toLowerCase())
+const ESTADOS_CANONICOS = new Set(['perdido', 'encontrado', 'en_servicios', 'devuelto', 'donado']);
+
+function normalizarEstadoInicio(estado: string | null | undefined): string | null {
+  if (typeof estado !== 'string') return null;
+  const normalizado = estado.trim().toLowerCase().replace(/\s+/g, '_');
+  return ESTADOS_CANONICOS.has(normalizado) ? normalizado : null;
+}
+
+function estadoVisibleInicio(item: LostItem): string {
+  return (
+    normalizarEstadoInicio(item.estado) ??
+    normalizarEstadoInicio(item.tipo) ??
+    'Estado no disponible'
   );
+}
+
+const RecentItems: React.FC<RecentItemsProps> = ({
+  items,
+  onItemPress,
+  onClearFilters,
+  loading = false,
+}) => {
+  const hoyCivil = hoyCivilLaPaz();
 
   return (
     <View className="px-4 pb-24">
-      <Text className="mb-4 text-2xl font-bold text-gray-900">Objetos Recientes</Text>
-
-      {filteredItems.length === 0 && (
-        <Text className="py-8 text-center text-gray-500">No hay reportes para este filtro.</Text>
+      {!loading && items.length === 0 && (
+        <View className="items-center py-8">
+          <Text className="text-center" style={{ color: finduTheme.colors.muted }}>
+            No hay reportes para este filtro.
+          </Text>
+          {onClearFilters ? (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Limpiar búsqueda y filtros"
+              onPress={onClearFilters}
+              className="mt-4 min-h-12 items-center justify-center rounded-full border px-5"
+              style={{ borderColor: finduTheme.colors.dark }}>
+              <Text className="font-bold" style={{ color: finduTheme.colors.dark }}>
+                Limpiar búsqueda y filtros
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
       )}
 
-      {filteredItems.map((item) => (
+      {items.map((item) => (
         <TouchableOpacity
           key={item.id}
           onPress={() => (onItemPress ? onItemPress(Number(item.id), item) : undefined)}
-          className="mb-3 flex-row items-center rounded-2xl bg-white p-4 shadow-sm">
-          <View className="mr-4 h-16 w-16 items-center justify-center overflow-hidden rounded-xl bg-gray-100">
+          accessibilityLabel={`${item.name}, ${item.categoria}, ${item.ubicacion}`}
+          className="mb-4 overflow-hidden rounded-2xl border"
+          style={{
+            backgroundColor: finduTheme.colors.card,
+            borderColor: finduTheme.colors.border,
+            borderRadius: finduTheme.radius.cardIncremento2,
+          }}>
+          <View
+            className="aspect-[4/3] w-full items-center justify-center overflow-hidden"
+            style={{ backgroundColor: finduTheme.colors.imagePlaceholder }}>
             {item.imageUrl ? (
               <Image source={{ uri: item.imageUrl }} className="h-full w-full" resizeMode="cover" />
-            ) : (
-              <Icon name="image" size={24} color="#9CA3AF" />
-            )}
-          </View>
-
-          <View className="flex-1">
-            <Text className="mb-1 text-lg font-semibold text-gray-900" numberOfLines={1}>
-              {item.name}
-            </Text>
-            <View className="flex-row items-center">
-              <Text className={`${item.statusColor} font-semibold capitalize`}>{item.tipo}</Text>
-              <Text className="mx-1 text-gray-400">·</Text>
-              <Text className="font-medium text-gray-600">{item.estado}</Text>
-            </View>
-            <Text className="mt-1 text-sm text-gray-600" numberOfLines={1}>
-              {item.categoria} · {item.ubicacion}
-            </Text>
-            <Text className="mt-1 text-xs text-gray-400">
-              Incidente: {formatearFechaVisible(item.fechaIncidente)} · Publicado:{' '}
-              {formatearFechaHoraVisible(item.fechaCreacion)}
-            </Text>
-            {item.autor ? (
-              <Text className="mt-1 text-xs text-gray-400" numberOfLines={1}>
-                Publicado por {item.autor}
-              </Text>
             ) : null}
           </View>
 
-          <Icon name="chevron-right" size={24} color="#9CA3AF" />
+          <View className="gap-2.5 p-4">
+            <View className="flex-row items-center justify-between gap-2">
+              <Text
+                className="flex-1 text-xs font-semibold uppercase tracking-wide"
+                style={{ color: finduTheme.colors.muted }}
+                numberOfLines={1}>
+                {item.categoria}
+              </Text>
+              <View className="flex-row items-center gap-1.5">
+                <StatusBadge
+                  estado={estadoVisibleInicio(item)}
+                  fontWeight="600"
+                  paddingHorizontal={10}
+                  paddingVertical={2}
+                />
+              </View>
+            </View>
+            <Text
+              className="text-[17px] font-bold leading-[23px]"
+              style={{ color: finduTheme.colors.text }}
+              numberOfLines={2}>
+              {item.name}
+            </Text>
+            <View className="flex-row items-center gap-1.5">
+              <MaterialSymbolIcon name="location_on" size={16} color={finduTheme.colors.muted} />
+              <Text
+                className="flex-1 text-[13px]"
+                style={{ color: finduTheme.colors.muted }}
+                numberOfLines={1}>
+                {item.ubicacion} · {formatearFechaPublicacionInicio(item.fechaCreacion, hoyCivil)}
+              </Text>
+            </View>
+          </View>
         </TouchableOpacity>
       ))}
     </View>
