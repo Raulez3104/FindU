@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Modal, Text, TouchableOpacity, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import MaterialSymbolIcon from '@/components/MaterialSymbolIcon';
 import { fechaLocalHoy } from '@/utils/reportForm';
 import {
   DIAS_SEMANA,
@@ -14,9 +14,30 @@ import {
 interface DatePickerFieldProps {
   value: string;
   onChange: (fecha: string) => void;
+  accentColor?: string;
+  accentSoft?: string;
+  borderColor?: string;
+  surfaceColor?: string;
+  textColor?: string;
+  mutedColor?: string;
+  overlayColor?: string;
+  disabledColor?: string;
+  onAccentColor?: string;
 }
 
-export default function DatePickerField({ value, onChange }: DatePickerFieldProps) {
+export default function DatePickerField({
+  value,
+  onChange,
+  accentColor = '#fb8500',
+  accentSoft = '#ffedd5',
+  borderColor = '#d1d5db',
+  surfaceColor = '#ffffff',
+  textColor = '#111827',
+  mutedColor = '#4b5563',
+  overlayColor = 'rgba(0,0,0,0.5)',
+  disabledColor = '#d1d5db',
+  onAccentColor = '#ffffff',
+}: DatePickerFieldProps) {
   const maximo = fechaLocalHoy();
   const partesValor = partesFecha(value) ?? partesFecha(maximo);
   const inicial = partesValor ?? { anio: new Date().getFullYear(), mes: 1, dia: 1 };
@@ -72,9 +93,12 @@ export default function DatePickerField({ value, onChange }: DatePickerFieldProp
         onPress={abrir}
         accessibilityRole="button"
         accessibilityLabel={`Fecha del incidente: ${formatearFechaVisible(value)}`}
-        className="flex-row items-center justify-between rounded-xl border border-gray-300 bg-white px-4 py-3">
-        <Text className="text-base text-gray-900">{formatearFechaVisible(value)}</Text>
-        <Ionicons name="calendar-outline" size={20} color="#fb8500" />
+        className="flex-row items-center justify-between rounded-xl border px-4 py-3"
+        style={{ borderColor, backgroundColor: surfaceColor }}>
+        <Text className="text-base" style={{ color: textColor }}>
+          {formatearFechaVisible(value)}
+        </Text>
+        <MaterialSymbolIcon name="calendar_today" size={20} color={accentColor} />
       </TouchableOpacity>
 
       <Modal
@@ -82,18 +106,23 @@ export default function DatePickerField({ value, onChange }: DatePickerFieldProp
         transparent
         animationType="fade"
         onRequestClose={() => setAbierto(false)}>
-        <View className="flex-1 items-center justify-center bg-black/50 px-4">
-          <View className="w-full max-w-md rounded-2xl bg-white p-4">
+        <View
+          className="flex-1 items-center justify-center px-4"
+          style={{ backgroundColor: overlayColor }}>
+          <View
+            className="w-full max-w-md rounded-2xl p-4"
+            style={{ backgroundColor: surfaceColor }}>
             <View className="mb-4 flex-row items-center justify-between">
               <TouchableOpacity
                 onPress={() => cambiarMes(-1)}
                 accessibilityRole="button"
                 accessibilityLabel="Mes anterior"
-                className="h-10 w-10 items-center justify-center rounded-full bg-gray-100">
-                <Ionicons name="chevron-back" size={22} color="#374151" />
+                className="h-10 w-10 items-center justify-center rounded-full"
+                style={{ backgroundColor: accentSoft }}>
+                <MaterialSymbolIcon name="chevron-back" size={22} color={mutedColor} />
               </TouchableOpacity>
 
-              <Text className="text-lg font-bold capitalize text-gray-900">
+              <Text className="text-lg font-bold capitalize" style={{ color: textColor }}>
                 {MESES[visible.mes - 1]} {visible.anio}
               </Text>
 
@@ -102,13 +131,12 @@ export default function DatePickerField({ value, onChange }: DatePickerFieldProp
                 disabled={!puedeAvanzar}
                 accessibilityRole="button"
                 accessibilityLabel="Mes siguiente"
-                className={`h-10 w-10 items-center justify-center rounded-full ${
-                  puedeAvanzar ? 'bg-gray-100' : 'bg-gray-50'
-                }`}>
-                <Ionicons
+                className="h-10 w-10 items-center justify-center rounded-full"
+                style={{ backgroundColor: puedeAvanzar ? accentSoft : borderColor }}>
+                <MaterialSymbolIcon
                   name="chevron-forward"
                   size={22}
-                  color={puedeAvanzar ? '#374151' : '#d1d5db'}
+                  color={puedeAvanzar ? mutedColor : disabledColor}
                 />
               </TouchableOpacity>
             </View>
@@ -117,8 +145,8 @@ export default function DatePickerField({ value, onChange }: DatePickerFieldProp
               {DIAS_SEMANA.map((dia) => (
                 <Text
                   key={dia}
-                  style={{ width: '14.2857%' }}
-                  className="text-center text-xs font-semibold text-gray-500">
+                  className="text-center text-xs font-semibold"
+                  style={{ width: '14.2857%', color: mutedColor }}>
                   {dia}
                 </Text>
               ))}
@@ -142,17 +170,22 @@ export default function DatePickerField({ value, onChange }: DatePickerFieldProp
                       disabled={esFutura}
                       accessibilityRole="button"
                       accessibilityLabel={`${dia} de ${MESES[visible.mes - 1]} de ${visible.anio}`}
-                      className={`h-9 w-9 items-center justify-center rounded-full ${
-                        esSeleccionada ? 'bg-[#fb8500]' : esHoy ? 'border border-[#fb8500]' : ''
-                      }`}>
+                      className="h-9 w-9 items-center justify-center rounded-full"
+                      style={{
+                        backgroundColor: esSeleccionada ? accentColor : undefined,
+                        borderColor: esHoy && !esSeleccionada ? accentColor : undefined,
+                        borderWidth: esHoy && !esSeleccionada ? 1 : undefined,
+                      }}>
                       <Text
-                        className={`text-sm ${
-                          esSeleccionada
-                            ? 'font-bold text-white'
+                        className="text-sm"
+                        style={{
+                          color: esSeleccionada
+                            ? onAccentColor
                             : esFutura
-                              ? 'text-gray-300'
-                              : 'text-gray-800'
-                        }`}>
+                              ? disabledColor
+                              : textColor,
+                          fontWeight: esSeleccionada ? '700' : undefined,
+                        }}>
                         {dia}
                       </Text>
                     </TouchableOpacity>
@@ -161,18 +194,25 @@ export default function DatePickerField({ value, onChange }: DatePickerFieldProp
               })}
             </View>
 
-            <View className="mt-4 flex-row items-center justify-between border-t border-gray-100 pt-4">
+            <View
+              className="mt-4 flex-row items-center justify-between border-t pt-4"
+              style={{ borderColor }}>
               <TouchableOpacity
                 onPress={seleccionarHoy}
                 accessibilityRole="button"
-                className="rounded-lg bg-orange-100 px-3 py-2">
-                <Text className="font-semibold text-[#fb8500]">Hoy</Text>
+                className="rounded-lg px-3 py-2"
+                style={{ backgroundColor: accentSoft }}>
+                <Text className="font-semibold" style={{ color: accentColor }}>
+                  Hoy
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => setAbierto(false)}
                 accessibilityRole="button"
                 className="rounded-lg px-3 py-2">
-                <Text className="font-semibold text-gray-600">Cancelar</Text>
+                <Text className="font-semibold" style={{ color: mutedColor }}>
+                  Cancelar
+                </Text>
               </TouchableOpacity>
             </View>
           </View>

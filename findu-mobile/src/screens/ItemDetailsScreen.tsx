@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Image,
   Modal,
   ScrollView,
@@ -9,7 +10,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import MaterialSymbolIcon from '@/components/MaterialSymbolIcon';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   esReporteNoEncontrado,
   esEstadoOperativoElegible,
@@ -28,13 +30,44 @@ import {
   type EstadoReclamo,
   type ProyeccionReclamoPropio,
 } from '@/services/reclamoService';
-import { formatearFechaHoraVisible, formatearFechaVisible } from '@/utils/calendar';
+import { formatearFechaVisible } from '@/utils/calendar';
+import StatusBadge from '@/components/StatusBadge';
+import PrimaryButton from '@/components/PrimaryButton';
+import { reportFlowTheme } from '@/theme/reportFlowTheme';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { useAuth } from '@/context/AuthContext';
+
+const finduTheme = {
+  colors: {
+    ...reportFlowTheme.colors,
+    brandHover: reportFlowTheme.colors.primaryText,
+  },
+  states: reportFlowTheme.states,
+};
+
+function esReporteDelActor(
+  reporte: ReportePublico | ReportePropio,
+  actorId: number | null
+): boolean {
+  return (
+    actorId !== null &&
+    reporte.usuario_id !== null &&
+    Number.isSafeInteger(Number(reporte.usuario_id)) &&
+    Number(reporte.usuario_id) === actorId
+  );
+}
 
 const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
   const { id, modo, usuarioId } = (route && route.params) || {};
+  const { user } = useAuth();
   const esModoPropio = modo === 'propio';
+  const actorId =
+    user?.id !== undefined && Number.isSafeInteger(Number(user.id)) && Number(user.id) > 0
+      ? Number(user.id)
+      : null;
   const [loading, setLoading] = useState(true);
-  const [data, setData] = useState<ReportePublico | ReportePropio | null>(null);
+  const [dataRaw, setDataRaw] = useState<ReportePublico | ReportePropio | null>(null);
+  const [dataIdentidad, setDataIdentidad] = useState<string | null>(null);
   const [noEncontrado, setNoEncontrado] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showImageModal, setShowImageModal] = useState(false);
@@ -44,21 +77,74 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
   const [reclamoError, setReclamoError] = useState<string | null>(null);
   const [reclamoAviso, setReclamoAviso] = useState<string | null>(null);
   const [visibilidadEnviando, setVisibilidadEnviando] = useState(false);
+  const [visibilidadError, setVisibilidadError] = useState<string | null>(null);
+  const [visibilidadIntento, setVisibilidadIntento] = useState<{
+    reporteId: number;
+    reactivar: boolean;
+  } | null>(null);
+  const montado = React.useRef(true);
+  const solicitudRef = React.useRef(0);
+  const movimientoReducido = useReducedMotion();
+  const progresoImagen = React.useRef(new Animated.Value(0)).current;
 
-  const cargarReclamo = useCallback(async (reporteId: number) => {
+  useEffect(() => {
+    return () => {
+      montado.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setVisibilidadIntento(null);
+    setVisibilidadError(null);
+    setVisibilidadEnviando(false);
+  }, [id]);
+
+  useEffect(() => {
+    progresoImagen.stopAnimation();
+    const valorFinal = showImageModal ? 1 : 0;
+    if (movimientoReducido === null || movimientoReducido) {
+      progresoImagen.setValue(valorFinal);
+      return;
+    }
+
+    const animacion = Animated.timing(progresoImagen, {
+      toValue: showImageModal ? 1 : 0,
+      duration: movimientoReducido ? 0 : 180,
+      useNativeDriver: true,
+    });
+    animacion.start();
+    return () => {
+      animacion.stop();
+      progresoImagen.stopAnimation();
+    };
+  }, [movimientoReducido, progresoImagen, showImageModal]);
+
+  const cargarReclamo = useCallback(async (reporteId: number, solicitud = solicitudRef.current) => {
     setReclamoLoading(true);
     setReclamoError(null);
     try {
-      setProyeccionReclamo(await obtenerProyeccionReclamo(reporteId));
+      const proyeccion = await obtenerProyeccionReclamo(reporteId);
+      if (!montado.current || solicitudRef.current !== solicitud) return;
+      setProyeccionReclamo(proyeccion);
     } catch (fallo) {
+      if (!montado.current || solicitudRef.current !== solicitud) return;
       console.error('Error al obtener el reclamo propio:', fallo);
       setReclamoError('No pudimos consultar tu reclamo para este reporte.');
     } finally {
-      setReclamoLoading(false);
+      if (montado.current && solicitudRef.current === solicitud) {
+        setReclamoLoading(false);
+      }
     }
   }, []);
 
   const cargarReporte = useCallback(async () => {
+    const solicitud = ++solicitudRef.current;
+    const identidad = `${String(id)}:${esModoPropio ? 'propio' : 'publico'}`;
+    setDataRaw(null);
+    setDataIdentidad(null);
+    setProyeccionReclamo(null);
+    setReclamoError(null);
+    setReclamoLoading(true);
     if (id === undefined || id === null) {
       setNoEncontrado(true);
       setLoading(false);
@@ -77,9 +163,18 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
         setNoEncontrado(true);
         return;
       }
-      setData(reporte);
-      await cargarReclamo(Number(id));
+      if (!montado.current || solicitudRef.current !== solicitud) return;
+      setDataRaw(reporte);
+      setDataIdentidad(identidad);
+      if (!esModoPropio && !esReporteDelActor(reporte, actorId)) {
+        await cargarReclamo(Number(id), solicitud);
+      } else {
+        setProyeccionReclamo(null);
+        setReclamoLoading(false);
+        setReclamoError(null);
+      }
     } catch (fallo) {
+      if (!montado.current || solicitudRef.current !== solicitud) return;
       console.error('Error al obtener el reporte:', fallo);
       if (esReporteNoEncontrado(fallo)) {
         setNoEncontrado(true);
@@ -87,21 +182,33 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
         setError('No se pudo cargar el reporte. Revisa tu conexión.');
       }
     } finally {
-      setLoading(false);
+      if (montado.current && solicitudRef.current === solicitud) {
+        setLoading(false);
+      }
     }
-  }, [cargarReclamo, esModoPropio, id, usuarioId]);
+  }, [actorId, cargarReclamo, esModoPropio, id, usuarioId]);
 
   useEffect(() => {
     void cargarReporte();
   }, [cargarReporte]);
 
+  const identidadActual = `${String(id)}:${esModoPropio ? 'propio' : 'publico'}`;
+  const data = dataIdentidad === identidadActual && dataRaw !== null ? dataRaw : null;
+
   const ubicacion = data ? data.ubicacion_nombre || data.ubicacion_otro || 'Sin ubicación' : '';
-  const esAutorDelReporte = Boolean(
+  const visibilidadActiva = Boolean(
     data &&
-      data.usuario_id !== null &&
-      Number.isSafeInteger(Number(usuarioId)) &&
-      Number(data.usuario_id) === Number(usuarioId)
+      (data.visibilidad === 'activo' ||
+        (data.activo === true &&
+          data.visibilidad !== 'desactivado' &&
+          data.visibilidad !== 'archivado'))
   );
+  const campusVisible = data
+    ? data.campus
+      ? `${data.campus.charAt(0).toUpperCase()}${data.campus.slice(1)}`
+      : 'Sin campus'
+    : '';
+  const esAutorDelReporte = Boolean(data && esReporteDelActor(data, actorId));
 
   const handleShare = async () => {
     if (!data) {
@@ -145,17 +252,63 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
     }
   };
 
-  const cambiarVisibilidad = () => {
-    if (!esModoPropio || !data || visibilidadEnviando || !esEstadoOperativoElegible(data.estado)) {
+  const abrirConfirmacionVisibilidad = () => {
+    if (
+      !esModoPropio ||
+      !data ||
+      visibilidadEnviando ||
+      data.visibilidad === 'archivado' ||
+      !esEstadoOperativoElegible(data.estado)
+    ) {
       return;
     }
-    const reactivar = data.visibilidad === 'desactivado';
+    setVisibilidadError(null);
+    setVisibilidadIntento({
+      reporteId: data.id,
+      reactivar: data.visibilidad === 'desactivado',
+    });
+  };
+
+  const cerrarConfirmacionVisibilidad = () => {
+    if (visibilidadEnviando) return;
+    setVisibilidadIntento(null);
+    setVisibilidadError(null);
+  };
+
+  const confirmarVisibilidad = async () => {
+    const intento = visibilidadIntento;
+    if (
+      !intento ||
+      !data ||
+      data.id !== intento.reporteId ||
+      Number(id) !== intento.reporteId ||
+      !esModoPropio ||
+      data.visibilidad === 'archivado' ||
+      !esEstadoOperativoElegible(data.estado)
+    ) {
+      cerrarConfirmacionVisibilidad();
+      return;
+    }
+
     setVisibilidadEnviando(true);
-    const operacion = reactivar ? reactivarReporte : desactivarReporte;
-    void operacion(data.id)
-      .then(() => cargarReporte())
-      .catch(() => setError('No se pudo cambiar la visibilidad del reporte.'))
-      .finally(() => setVisibilidadEnviando(false));
+    setVisibilidadError(null);
+    const operacion = intento.reactivar ? reactivarReporte : desactivarReporte;
+    try {
+      await operacion(intento.reporteId);
+      if (!montado.current || Number(id) !== intento.reporteId) return;
+      await cargarReporte();
+      if (montado.current && Number(id) === intento.reporteId) {
+        setVisibilidadIntento(null);
+      }
+    } catch {
+      if (montado.current && Number(id) === intento.reporteId) {
+        setVisibilidadError('No se pudo cambiar la visibilidad del reporte.');
+      }
+    } finally {
+      if (montado.current) {
+        setVisibilidadEnviando(false);
+      }
+    }
   };
 
   const reclamo = proyeccionReclamo?.reclamos[0];
@@ -167,314 +320,731 @@ const ItemDetailsScreen: React.FC<any> = ({ route, navigation }) => {
       etiqueta: 'Pendiente',
       descripcion:
         'Apersónate en Servicios Estudiantiles con comprobantes de propiedad para continuar.',
-      fondo: '#FFF7ED',
-      texto: '#9A3412',
+      fondo: finduTheme.colors.brandSoft,
+      texto: finduTheme.colors.warning,
     },
     aprobado: {
       etiqueta: 'Aprobado',
       descripcion:
         'Servicios Estudiantiles aprobó tu reclamo. Esto no confirma una devolución automática.',
-      fondo: '#ECFDF3',
-      texto: '#15803D',
+      fondo: finduTheme.colors.successSoft,
+      texto: finduTheme.colors.success,
     },
     rechazado: {
       etiqueta: 'Rechazado',
       descripcion: 'Este reclamo es definitivo y no puede reactivarse.',
-      fondo: '#FEF2F2',
-      texto: '#B91C1C',
+      fondo: finduTheme.colors.errorSoft,
+      texto: finduTheme.colors.error,
     },
     cancelado: {
       etiqueta: 'Cancelado',
       descripcion: 'El reporte fue archivado. Este reclamo no puede reactivarse.',
-      fondo: '#F1F3F5',
-      texto: '#5E6472',
+      fondo: finduTheme.colors.neutralSoft,
+      texto: finduTheme.colors.muted,
     },
   };
 
-  if (loading) {
+  if (loading || (dataIdentidad !== identidadActual && !noEncontrado && !error)) {
     return (
-      <View className="flex-1 items-center justify-center">
-        <ActivityIndicator size="large" color="#fb8500" />
-      </View>
+      <SafeAreaView
+        style={{
+          flex: 1,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: finduTheme.colors.page,
+        }}>
+        <ActivityIndicator size="large" color={finduTheme.colors.brand} />
+      </SafeAreaView>
     );
   }
 
   if (noEncontrado) {
     return (
-      <View className="flex-1 items-center justify-center bg-gray-50 px-6">
-        <Ionicons name="search-outline" size={48} color="#9CA3AF" />
-        <Text className="mt-4 text-lg font-semibold text-gray-800">Reporte no encontrado</Text>
-        <Text className="mt-2 text-center text-gray-500">
+      <SafeAreaView
+        style={{
+          flex: 1,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: finduTheme.colors.page,
+          paddingHorizontal: 24,
+        }}>
+        <MaterialSymbolIcon name="search" size={48} color={finduTheme.colors.muted} />
+        <Text className="mt-4 text-lg font-semibold" style={{ color: finduTheme.colors.text }}>
+          Reporte no encontrado
+        </Text>
+        <Text className="mt-2 text-center" style={{ color: finduTheme.colors.muted }}>
           El reporte no existe o ya no está disponible.
         </Text>
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Volver al listado"
           onPress={() => navigation.goBack()}
-          className="mt-6 rounded-xl bg-[#fb8500] px-6 py-3">
-          <Text className="font-semibold text-white">Volver</Text>
+          className="mt-6 min-h-12 items-center justify-center rounded-full px-6"
+          style={{ backgroundColor: finduTheme.colors.brand }}>
+          <Text className="font-semibold" style={{ color: finduTheme.colors.onDark }}>
+            Volver
+          </Text>
         </TouchableOpacity>
-      </View>
+      </SafeAreaView>
     );
   }
 
   if (error || !data) {
     return (
-      <View className="flex-1 items-center justify-center bg-gray-50 px-6">
-        <Ionicons name="cloud-offline-outline" size={48} color="#9CA3AF" />
-        <Text className="mt-4 text-center text-gray-700">
+      <SafeAreaView
+        style={{
+          flex: 1,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: finduTheme.colors.page,
+          paddingHorizontal: 24,
+        }}>
+        <MaterialSymbolIcon name="cloud-off" size={48} color={finduTheme.colors.muted} />
+        <Text className="mt-4 text-center" style={{ color: finduTheme.colors.text }}>
           {error ?? 'No se encontraron detalles para este reporte.'}
         </Text>
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Reintentar carga del reporte"
           onPress={() => void cargarReporte()}
-          className="mt-6 rounded-xl bg-[#fb8500] px-6 py-3">
-          <Text className="font-semibold text-white">Reintentar</Text>
+          className="mt-6 min-h-12 items-center justify-center rounded-full px-6"
+          style={{ backgroundColor: finduTheme.colors.brand }}>
+          <Text className="font-semibold" style={{ color: finduTheme.colors.onDark }}>
+            Reintentar
+          </Text>
         </TouchableOpacity>
-      </View>
+      </SafeAreaView>
     );
   }
 
+  const estadoOperativo = data.tipo_reporte === 'perdido' ? 'perdido' : 'encontrado';
+  const estadoIcono = data.tipo_reporte === 'perdido' ? 'error_outline' : 'check_circle';
+  const estadoActual = data.estado.trim().toLowerCase().replace(/\s+/g, '_');
+  const iconoEstadoActual =
+    estadoActual === 'encontrado' || estadoActual === 'devuelto' ? 'check_circle' : undefined;
+  const mostrarEstadoActual = Boolean(estadoActual && estadoActual !== estadoOperativo);
+  const etiquetaFechaIncidente =
+    data.tipo_reporte === 'perdido'
+      ? 'Fecha de la pérdida'
+      : data.tipo_reporte === 'encontrado'
+        ? 'Fecha del hallazgo'
+        : 'Fecha del incidente';
+  const metadatos = [
+    { icono: 'category', etiqueta: 'Categoría', valor: data.categoria_nombre },
+    { icono: 'apartment', etiqueta: 'Campus', valor: campusVisible },
+    { icono: 'location_on', etiqueta: 'Ubicación', valor: ubicacion },
+    {
+      icono: 'calendar_today',
+      etiqueta: etiquetaFechaIncidente,
+      valor: formatearFechaVisible(data.fecha_incidente),
+    },
+  ];
+
   return (
-    <ScrollView className="flex-1 bg-gray-50">
-      <View className="px-4 pb-8 pt-6">
-        <View className="flex-row items-center justify-start">
-          <TouchableOpacity onPress={() => navigation.goBack()} className="p-2">
-            <Ionicons name="chevron-back" size={24} color="#111827" />
+    <SafeAreaView style={{ flex: 1, backgroundColor: finduTheme.colors.page }}>
+      <View style={{ backgroundColor: finduTheme.colors.card, height: 56 }}>
+        <View
+          style={{
+            width: '100%',
+            maxWidth: 576,
+            height: 56,
+            alignSelf: 'center',
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingHorizontal: 16,
+          }}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Volver"
+            onPress={() => navigation.goBack()}
+            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <MaterialSymbolIcon name="arrow_back" size={24} color={finduTheme.colors.text} />
+          </TouchableOpacity>
+          <Text
+            style={{
+              color: finduTheme.colors.text,
+              fontSize: 16,
+              lineHeight: 22,
+              fontWeight: '700',
+            }}>
+            Detalle de reporte
+          </Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Compartir"
+            onPress={handleShare}
+            style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <MaterialSymbolIcon name="share" size={24} color={finduTheme.colors.text} />
           </TouchableOpacity>
         </View>
+      </View>
 
-        <View className="mt-4 overflow-hidden rounded-2xl bg-white shadow-md">
-          {data.imageUrl ? (
-            <TouchableOpacity onPress={() => setShowImageModal(true)} activeOpacity={0.9}>
-              <Image
-                source={{ uri: data.imageUrl }}
-                style={{
-                  width: '100%',
-                  height: 220,
-                  backgroundColor: '#f3f4f6',
-                }}
-                resizeMode="contain"
-                accessibilityLabel={data.titulo}
-              />
-            </TouchableOpacity>
-          ) : (
-            <View className="h-64 w-full items-center justify-center bg-gray-100">
-              <Ionicons name="image" size={48} color="#9CA3AF" />
-            </View>
-          )}
-
-          <Modal
-            visible={showImageModal}
-            transparent={false}
-            onRequestClose={() => setShowImageModal(false)}>
-            <View className="flex-1 bg-black">
-              <View className="flex-row justify-end p-4">
-                <TouchableOpacity onPress={() => setShowImageModal(false)} className="p-2">
-                  <Ionicons name="close" size={28} color="#fff" />
-                </TouchableOpacity>
-              </View>
-              {data.imageUrl ? (
+      <ScrollView style={{ flex: 1, backgroundColor: finduTheme.colors.page }}>
+        <View
+          style={{
+            width: '100%',
+            maxWidth: 576,
+            alignSelf: 'center',
+            paddingHorizontal: 16,
+            paddingTop: 16,
+            paddingBottom: 32,
+          }}>
+          <View
+            style={{
+              overflow: 'hidden',
+              maxHeight: 288,
+              borderWidth: 1,
+              borderColor: finduTheme.colors.detailCard,
+              borderRadius: 16,
+              backgroundColor: finduTheme.colors.imagePlaceholder,
+            }}>
+            {data.imageUrl ? (
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={`Ampliar imagen de ${data.titulo}`}
+                onPress={() => setShowImageModal(true)}
+                style={{ height: 288, alignItems: 'center', justifyContent: 'center' }}>
                 <Image
                   source={{ uri: data.imageUrl }}
-                  style={{ width: '100%', height: '80%' }}
+                  style={{ width: '100%', height: '100%' }}
                   resizeMode="contain"
+                  accessibilityLabel={data.titulo}
+                />
+                <View
+                  style={{
+                    position: 'absolute',
+                    right: 12,
+                    bottom: 12,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    borderRadius: 12,
+                    paddingHorizontal: 12,
+                    paddingVertical: 6,
+                    backgroundColor: 'rgba(255,255,255,0.9)',
+                  }}>
+                  <MaterialSymbolIcon name="zoom_in" size={16} color={finduTheme.colors.text} />
+                  <Text style={{ marginLeft: 6, color: finduTheme.colors.text, fontSize: 12 }}>
+                    Tocar para ampliar
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ) : (
+              <View style={{ height: 220, alignItems: 'center', justifyContent: 'center' }}>
+                <MaterialSymbolIcon name="image" size={48} color={finduTheme.colors.muted} />
+              </View>
+            )}
+          </View>
+
+          <View style={{ marginTop: 24 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <StatusBadge
+                estado={estadoOperativo}
+                palette={reportFlowTheme}
+                iconName={estadoIcono}
+                borderRadius={12}
+                fontWeight="600"
+              />
+              {mostrarEstadoActual ? (
+                <StatusBadge
+                  estado={data.estado}
+                  palette={reportFlowTheme}
+                  iconName={iconoEstadoActual}
+                  borderRadius={12}
+                  fontWeight="600"
+                />
+              ) : null}
+              {visibilidadActiva ? (
+                <View
+                  accessibilityLabel="Activo"
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: 4,
+                    backgroundColor: finduTheme.colors.activeDot,
+                  }}
                 />
               ) : null}
             </View>
-          </Modal>
 
-          <View className="p-5">
-            <View className="flex-row items-start justify-between">
-              <View className="flex-1 pr-4">
-                <Text className="text-2xl font-semibold text-gray-900">{data.titulo}</Text>
-                <Text className="mt-2 text-sm text-gray-500">{ubicacion}</Text>
-              </View>
-
-              <View className="items-end">
-                <View
-                  className={`rounded-full px-3 py-1 ${
-                    data.tipo_reporte === 'perdido' ? 'bg-red-100' : 'bg-green-100'
-                  }`}>
-                  <Text
-                    className={`text-sm font-semibold capitalize ${
-                      data.tipo_reporte === 'perdido' ? 'text-red-600' : 'text-green-700'
-                    }`}>
-                    {data.tipo_reporte}
-                  </Text>
-                </View>
-                <View className="mt-2 rounded-full bg-gray-100 px-3 py-1">
-                  <Text className="text-sm font-semibold text-gray-700">{data.estado}</Text>
-                </View>
-                <View className="mt-2 rounded-full bg-orange-50 px-3 py-1">
-                  <Text className="text-sm font-semibold text-orange-700">
-                    {data.visibilidad === 'desactivado'
-                      ? 'Desactivado'
-                      : data.visibilidad === 'archivado' || !data.activo
-                        ? 'Archivado'
-                        : 'Activo'}
-                  </Text>
-                </View>
-              </View>
-            </View>
-
-            {data.descripcion ? (
-              <View className="mt-4">
-                <Text className="text-base leading-7 text-gray-700">{data.descripcion}</Text>
-              </View>
-            ) : null}
-
-            <View className="mt-6 border-t border-gray-100 pt-4">
-              <Text className="text-sm text-gray-500">Información</Text>
-              <View className="mt-2">
-                <Text className="mt-1 text-sm text-gray-700">
-                  Categoría:{' '}
-                  <Text className="font-medium text-gray-900">{data.categoria_nombre}</Text>
-                </Text>
-                <Text className="mt-1 text-sm text-gray-700">
-                  Fecha del incidente:{' '}
-                  <Text className="font-medium text-gray-900">
-                    {formatearFechaVisible(data.fecha_incidente)}
-                  </Text>
-                </Text>
-                <Text className="mt-1 text-sm text-gray-700">
-                  Publicado:{' '}
-                  <Text className="font-medium text-gray-900">
-                    {formatearFechaHoraVisible(data.fecha)}
-                  </Text>
-                </Text>
-                <Text className="mt-1 text-sm text-gray-700">
-                  Campus: <Text className="font-medium text-gray-900">{data.campus}</Text>
-                </Text>
-                <Text className="mt-1 text-sm text-gray-700">
-                  Ubicación: <Text className="font-medium text-gray-900">{ubicacion}</Text>
-                </Text>
-                {(data.administrador_nombre || data.usuario_nombre) && (
-                  <Text className="mt-1 text-sm text-gray-700">
-                    Publicado por:{' '}
-                    <Text className="font-medium text-gray-900">
-                      {data.administrador_nombre || data.usuario_nombre}
-                    </Text>
-                  </Text>
-                )}
-                <Text className="mt-1 text-sm text-gray-700">
-                  ID: <Text className="font-medium text-gray-900">{data.id}</Text>
-                </Text>
-                {esModoPropio && 'contacto' in data && data.contacto ? (
-                  <Text className="mt-1 text-sm text-gray-700">
-                    Contacto: <Text className="font-medium text-gray-900">{data.contacto}</Text>
-                  </Text>
-                ) : null}
-              </View>
-            </View>
+            <Text
+              style={{
+                marginTop: 8,
+                color: finduTheme.colors.text,
+                fontSize: 22,
+                lineHeight: 28,
+                fontWeight: '700',
+              }}>
+              {data.titulo}
+            </Text>
 
             <View
-              accessibilityLabel={reclamo ? 'Estado de mi reclamo' : 'Reclamar objeto'}
-              className="mt-6 rounded-2xl border border-gray-200 bg-white p-4">
-              {reclamoLoading ? (
-                <View className="mt-4 flex-row items-center">
-                  <ActivityIndicator size="small" color="#FF4B00" />
-                  <Text className="ml-3 text-sm text-gray-600">Consultando disponibilidad…</Text>
-                </View>
-              ) : reclamoError ? (
-                <View className="mt-3">
-                  <Text accessibilityRole="alert" className="text-sm text-red-700">
-                    {reclamoError}
-                  </Text>
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel="Reintentar consulta de mi reclamo"
-                    onPress={() => void cargarReclamo(data.id)}
-                    className="mt-3 min-h-12 items-center justify-center rounded-full border border-gray-900 px-5">
-                    <Text className="font-bold text-gray-950">Reintentar</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : reclamo ? (
-                <View className="mt-3">
-                  <Text className="mb-3 text-lg font-bold text-gray-950">Mi reclamo</Text>
+              style={{
+                marginTop: 12,
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                rowGap: 12,
+                columnGap: 12,
+              }}>
+              {metadatos.map((metadato) => (
+                <View
+                  key={metadato.etiqueta}
+                  style={{ width: '47%', flexDirection: 'row', alignItems: 'flex-start' }}>
+                  <MaterialSymbolIcon
+                    name={metadato.icono}
+                    size={18}
+                    color={finduTheme.colors.muted}
+                  />
                   <View
-                    className="self-start rounded-full px-3 py-1.5"
-                    style={{ backgroundColor: presentacionReclamo[reclamo.estado].fondo }}>
+                    accessible
+                    accessibilityLabel={`${metadato.etiqueta}: ${metadato.valor}`}
+                    style={{ minWidth: 0, flex: 1, marginLeft: 8 }}>
                     <Text
-                      className="text-sm font-bold"
-                      style={{ color: presentacionReclamo[reclamo.estado].texto }}>
-                      {presentacionReclamo[reclamo.estado].etiqueta}
+                      style={{
+                        color: finduTheme.colors.muted,
+                        fontSize: 11,
+                        lineHeight: 14,
+                        fontWeight: '500',
+                      }}>
+                      {metadato.etiqueta}
+                    </Text>
+                    <Text
+                      style={{
+                        color: finduTheme.colors.text,
+                        fontSize: 13,
+                        lineHeight: 18,
+                        fontWeight: '500',
+                        flexShrink: 1,
+                      }}>
+                      {metadato.valor}
                     </Text>
                   </View>
-                  <Text className="mt-3 text-sm leading-5 text-gray-700">
-                    {presentacionReclamo[reclamo.estado].descripcion}
-                  </Text>
                 </View>
-              ) : !esAutorDelReporte && proyeccionReclamo?.reclamable ? (
-                <View className="mt-3">
-                  <Text className="text-base font-bold text-gray-950">¿Es tuyo?</Text>
-                  <Text className="mt-2 text-sm leading-5 text-gray-600">
-                    Registra tu interés sin confirmar propiedad. La validación es presencial.
-                  </Text>
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel="Registrar reclamo por este objeto"
-                    accessibilityState={{ disabled: reclamoEnviando }}
-                    disabled={reclamoEnviando}
-                    onPress={() => void handleCrearReclamo()}
-                    className="mt-4 min-h-12 items-center justify-center rounded-full px-5"
-                    style={{
-                      backgroundColor: '#FF4B00',
-                      opacity: reclamoEnviando ? 0.55 : 1,
-                    }}>
-                    {reclamoEnviando ? (
-                      <ActivityIndicator size="small" color="#0B0C0E" />
-                    ) : (
-                      <Text className="font-bold" style={{ color: '#0B0C0E' }}>
-                        Es mío
-                      </Text>
-                    )}
-                  </TouchableOpacity>
-                </View>
-              ) : proyeccionReclamo?.motivo_no_reclamable === 'limite_pendientes' ? (
-                <Text className="mt-3 text-sm leading-5 text-amber-800">
-                  Este objeto alcanzó el límite de 10 reclamos pendientes.
-                </Text>
-              ) : (
-                <Text className="mt-3 text-sm leading-5 text-gray-600">
-                  Este reporte no admite un reclamo en este momento.
-                </Text>
-              )}
+              ))}
+            </View>
+          </View>
 
-              {reclamoAviso ? (
-                <Text accessibilityRole="alert" className="mt-3 text-sm text-green-800">
-                  {reclamoAviso}
+          <View
+            style={{
+              marginTop: 24,
+              borderWidth: 1,
+              borderColor: finduTheme.colors.detailCard,
+              borderRadius: 16,
+              padding: 16,
+              backgroundColor: finduTheme.colors.card,
+            }}>
+            <Text
+              style={{
+                color: finduTheme.colors.text,
+                fontSize: 16,
+                lineHeight: 22,
+                fontWeight: '600',
+              }}>
+              Descripción
+            </Text>
+            {data.descripcion ? (
+              <Text
+                style={{
+                  marginTop: 8,
+                  color: finduTheme.colors.textVariant,
+                  fontSize: 14,
+                  lineHeight: 20,
+                }}>
+                {data.descripcion}
+              </Text>
+            ) : null}
+            {!esModoPropio && (data.administrador_nombre || data.usuario_nombre) ? (
+              <Text
+                style={{
+                  marginTop: 12,
+                  color: finduTheme.colors.textVariant,
+                  fontSize: 14,
+                  lineHeight: 20,
+                }}>
+                Publicado por: {data.administrador_nombre || data.usuario_nombre}
+              </Text>
+            ) : null}
+          </View>
+
+          {esModoPropio &&
+          'contacto' in data &&
+          typeof data.contacto === 'string' &&
+          data.contacto.trim().length > 0 ? (
+            <View
+              style={{
+                marginTop: 24,
+                borderWidth: 1,
+                borderColor: finduTheme.colors.detailCard,
+                borderRadius: 16,
+                padding: 16,
+                backgroundColor: finduTheme.colors.card,
+              }}>
+              <Text
+                style={{
+                  color: finduTheme.colors.text,
+                  fontSize: 16,
+                  lineHeight: 22,
+                  fontWeight: '600',
+                }}>
+                Contacto
+              </Text>
+              <Text
+                style={{
+                  marginTop: 8,
+                  color: finduTheme.colors.textVariant,
+                  fontSize: 14,
+                  lineHeight: 20,
+                }}>
+                {data.contacto.trim()}
+              </Text>
+            </View>
+          ) : null}
+
+          <View
+            accessibilityLabel={
+              esModoPropio || esAutorDelReporte
+                ? 'Acciones del reporte'
+                : reclamo
+                  ? 'Estado de mi reclamo'
+                  : 'Reclamar objeto'
+            }
+            style={{
+              marginTop: 24,
+              borderWidth: 1,
+              borderColor: finduTheme.colors.detailCard,
+              borderRadius: 16,
+              padding: 16,
+              backgroundColor: finduTheme.colors.card,
+            }}>
+            {!esModoPropio && !esAutorDelReporte ? (
+              <>
+                <Text
+                  style={{
+                    color: finduTheme.colors.text,
+                    fontSize: 16,
+                    lineHeight: 22,
+                    fontWeight: '600',
+                  }}>
+                  {reclamo ? 'Mi reclamo' : '¿Es tuyo?'}
                 </Text>
+                {reclamoLoading ? (
+                  <View style={{ marginTop: 16, flexDirection: 'row', alignItems: 'center' }}>
+                    <ActivityIndicator size="small" color={finduTheme.colors.brand} />
+                    <Text style={{ marginLeft: 12, color: finduTheme.colors.muted, fontSize: 14 }}>
+                      Consultando disponibilidad…
+                    </Text>
+                  </View>
+                ) : reclamoError ? (
+                  <View style={{ marginTop: 12 }}>
+                    <Text
+                      accessibilityRole="alert"
+                      style={{ color: finduTheme.colors.error, fontSize: 14 }}>
+                      {reclamoError}
+                    </Text>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel="Reintentar consulta de mi reclamo"
+                      onPress={() => void cargarReclamo(data.id)}
+                      style={{
+                        marginTop: 12,
+                        minHeight: 48,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: finduTheme.colors.dark,
+                      }}>
+                      <Text style={{ color: finduTheme.colors.dark, fontWeight: '600' }}>
+                        Reintentar
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : reclamo ? (
+                  <>
+                    <View
+                      style={{
+                        alignSelf: 'flex-start',
+                        marginTop: 12,
+                        borderRadius: 12,
+                        paddingHorizontal: 12,
+                        paddingVertical: 6,
+                        backgroundColor: presentacionReclamo[reclamo.estado].fondo,
+                      }}>
+                      <Text
+                        style={{
+                          color: presentacionReclamo[reclamo.estado].texto,
+                          fontSize: 12,
+                          fontWeight: '600',
+                        }}>
+                        {presentacionReclamo[reclamo.estado].etiqueta}
+                      </Text>
+                    </View>
+                    <Text
+                      style={{
+                        marginTop: 12,
+                        color: finduTheme.colors.textVariant,
+                        fontSize: 14,
+                        lineHeight: 20,
+                      }}>
+                      {presentacionReclamo[reclamo.estado].descripcion}
+                    </Text>
+                  </>
+                ) : proyeccionReclamo?.reclamable ? (
+                  <>
+                    <View style={{ marginTop: 16 }}>
+                      <PrimaryButton
+                        title="Iniciar reclamo"
+                        onPress={() => void handleCrearReclamo()}
+                        disabled={reclamoEnviando}
+                        loading={reclamoEnviando}
+                        colors={{
+                          brand: finduTheme.colors.brand,
+                          brandHover: finduTheme.colors.primaryText,
+                          onBrand: finduTheme.colors.onBrand,
+                          disabledBackground: finduTheme.colors.border,
+                          disabledText: finduTheme.colors.muted,
+                        }}
+                        borderRadius={12}
+                        fontSize={14}
+                        lineHeight={20}
+                        fontWeight="600"
+                      />
+                    </View>
+                    <Text
+                      style={{
+                        marginTop: 8,
+                        textAlign: 'center',
+                        color: finduTheme.colors.textVariant,
+                        fontSize: 12,
+                        lineHeight: 16,
+                      }}>
+                      No confirma que seas el propietario
+                    </Text>
+                  </>
+                ) : (
+                  <Text
+                    style={{
+                      marginTop: 12,
+                      color: finduTheme.colors.muted,
+                      fontSize: 14,
+                      lineHeight: 20,
+                    }}>
+                    {proyeccionReclamo?.motivo_no_reclamable === 'limite_pendientes'
+                      ? 'Este objeto alcanzó el límite de 10 reclamos pendientes.'
+                      : 'Este reporte no admite un reclamo en este momento.'}
+                  </Text>
+                )}
+                {reclamoAviso ? (
+                  <Text
+                    accessibilityRole="alert"
+                    style={{ marginTop: 12, color: finduTheme.colors.success, fontSize: 14 }}>
+                    {reclamoAviso}
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
+            <View style={{ marginTop: 16, flexDirection: 'row', gap: 12 }}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Compartir reporte"
+                onPress={handleShare}
+                style={{
+                  minHeight: 44,
+                  flex: 1,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: 12,
+                  backgroundColor: finduTheme.colors.neutralSoft,
+                }}>
+                <MaterialSymbolIcon name="share" size={18} color={finduTheme.colors.text} />
+                <Text style={{ marginLeft: 8, color: finduTheme.colors.text, fontWeight: '600' }}>
+                  Compartir
+                </Text>
+              </TouchableOpacity>
+              {esModoPropio &&
+              data.visibilidad !== 'archivado' &&
+              esEstadoOperativoElegible(data.estado) ? (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    data.visibilidad === 'desactivado' ? 'Reactivar reporte' : 'Desactivar reporte'
+                  }
+                  accessibilityState={{ disabled: visibilidadEnviando }}
+                  onPress={abrirConfirmacionVisibilidad}
+                  disabled={visibilidadEnviando}
+                  style={{
+                    minHeight: 44,
+                    flex: 1,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderRadius: 12,
+                    backgroundColor: finduTheme.colors.neutralSoft,
+                  }}>
+                  {visibilidadEnviando ? (
+                    <ActivityIndicator size="small" color={finduTheme.colors.text} />
+                  ) : (
+                    <>
+                      <MaterialSymbolIcon
+                        name={data.visibilidad === 'desactivado' ? 'visibility' : 'visibility_off'}
+                        size={18}
+                        color={finduTheme.colors.text}
+                      />
+                      <Text
+                        style={{ marginLeft: 8, color: finduTheme.colors.text, fontWeight: '600' }}>
+                        {data.visibilidad === 'desactivado' ? 'Reactivar' : 'Desactivar'}
+                      </Text>
+                    </>
+                  )}
+                </TouchableOpacity>
               ) : null}
             </View>
+          </View>
+        </View>
+      </ScrollView>
 
-            <View className="mt-6 flex-row">
+      <Modal
+        visible={visibilidadIntento !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={cerrarConfirmacionVisibilidad}>
+        <View
+          style={{
+            flex: 1,
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingHorizontal: 24,
+            backgroundColor: 'rgba(11,12,14,0.5)',
+          }}>
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 390,
+              borderRadius: 16,
+              padding: 20,
+              backgroundColor: finduTheme.colors.card,
+            }}>
+            <Text
+              style={{
+                color: finduTheme.colors.text,
+                fontSize: 18,
+                lineHeight: 24,
+                fontWeight: '700',
+              }}>
+              {visibilidadIntento?.reactivar
+                ? '¿Reactivar este reporte?'
+                : '¿Desactivar este reporte?'}
+            </Text>
+            <Text
+              style={{
+                marginTop: 8,
+                color: finduTheme.colors.textVariant,
+                fontSize: 14,
+                lineHeight: 20,
+              }}>
+              {visibilidadIntento?.reactivar
+                ? 'Volverá a estar visible para la comunidad.'
+                : 'Dejará de estar visible públicamente.'}
+            </Text>
+            {visibilidadError ? (
+              <Text
+                accessibilityRole="alert"
+                style={{
+                  marginTop: 12,
+                  color: finduTheme.colors.error,
+                  fontSize: 14,
+                  lineHeight: 20,
+                }}>
+                {visibilidadError}
+              </Text>
+            ) : null}
+            <View
+              style={{ marginTop: 20, flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
               <TouchableOpacity
-                onPress={handleShare}
-                className="flex-1 flex-row items-center justify-center rounded-2xl bg-[#fb8500] py-3">
-                <Ionicons name="share-social" size={18} color="#fff" />
-                <Text className="font-semibold text-white">Compartir</Text>
-              </TouchableOpacity>
-            </View>
-            {esModoPropio &&
-            data.visibilidad !== 'archivado' &&
-            esEstadoOperativoElegible(data.estado) ? (
-              <TouchableOpacity
-                onPress={cambiarVisibilidad}
+                accessibilityRole="button"
+                accessibilityLabel="Cancelar cambio de visibilidad"
+                onPress={cerrarConfirmacionVisibilidad}
                 disabled={visibilidadEnviando}
-                className="mt-3 min-h-12 items-center justify-center rounded-2xl border border-[#fb8500]">
+                style={{
+                  minHeight: 44,
+                  justifyContent: 'center',
+                  borderRadius: 12,
+                  paddingHorizontal: 14,
+                }}>
+                <Text style={{ color: finduTheme.colors.muted, fontWeight: '600' }}>Cancelar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={
+                  visibilidadIntento?.reactivar
+                    ? 'Confirmar reactivación'
+                    : 'Confirmar desactivación'
+                }
+                onPress={() => void confirmarVisibilidad()}
+                disabled={visibilidadEnviando}
+                style={{
+                  minHeight: 44,
+                  minWidth: 112,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: 12,
+                  paddingHorizontal: 14,
+                  backgroundColor: finduTheme.colors.brand,
+                }}>
                 {visibilidadEnviando ? (
-                  <ActivityIndicator size="small" color="#fb8500" />
+                  <ActivityIndicator size="small" color={finduTheme.colors.onDark} />
                 ) : (
-                  <Text className="font-semibold text-[#fb8500]">
-                    {data.visibilidad === 'desactivado'
-                      ? 'Reactivar reporte'
-                      : 'Desactivar reporte'}
+                  <Text style={{ color: finduTheme.colors.onDark, fontWeight: '600' }}>
+                    {visibilidadIntento?.reactivar ? 'Reactivar' : 'Desactivar'}
                   </Text>
                 )}
               </TouchableOpacity>
-            ) : null}
+            </View>
           </View>
         </View>
-      </View>
-    </ScrollView>
+      </Modal>
+
+      <Modal
+        visible={showImageModal}
+        transparent={false}
+        onRequestClose={() => setShowImageModal(false)}>
+        <SafeAreaView
+          edges={['top', 'bottom']}
+          style={{ flex: 1, backgroundColor: finduTheme.colors.overlay }}>
+          <Animated.View
+            style={{
+              flex: 1,
+              opacity: progresoImagen,
+              transform: [
+                {
+                  scale: progresoImagen.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.98, 1],
+                  }),
+                },
+              ],
+            }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', padding: 16 }}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Cerrar imagen ampliada"
+                onPress={() => setShowImageModal(false)}
+                style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
+                <MaterialSymbolIcon name="close" size={28} color={finduTheme.colors.onDark} />
+              </TouchableOpacity>
+            </View>
+            {data.imageUrl ? (
+              <Image
+                source={{ uri: data.imageUrl }}
+                style={{ width: '100%', height: '80%' }}
+                resizeMode="contain"
+              />
+            ) : null}
+          </Animated.View>
+        </SafeAreaView>
+      </Modal>
+    </SafeAreaView>
   );
 };
 

@@ -7,6 +7,10 @@ export interface Categoria {
   icono: string | null;
 }
 
+export interface CampusCatalogo {
+  campus: string;
+}
+
 export interface Ubicacion {
   id: number;
   nombre: string;
@@ -17,6 +21,11 @@ export interface Ubicacion {
 
 export async function obtenerCategorias(): Promise<Categoria[]> {
   const { data } = await api.get<Categoria[]>('/categorias');
+  return data;
+}
+
+export async function obtenerCampus(): Promise<CampusCatalogo[]> {
+  const { data } = await api.get<CampusCatalogo[]>('/campus');
   return data;
 }
 

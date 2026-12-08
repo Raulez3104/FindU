@@ -22,6 +22,7 @@ export interface LostItem {
   fechaCreacion: string;
   campus: string;
   ubicacion: string;
+  ubicacionId: number | null;
   tipo: 'perdido' | 'encontrado';
   estado: string;
   autor: string | null;
@@ -34,11 +35,4 @@ export interface Location {
   color: 'red' | 'green';
 }
 
-export type TabType =
-  | 'Todos'
-  | 'Biblioteca'
-  | 'Cafetería'
-  | 'Aula'
-  | 'Laboratorio'
-  | 'Anfiteatro'
-  | 'Otros';
+export type TabType = 'Todos' | 'Perdidos' | 'Encontrados';
