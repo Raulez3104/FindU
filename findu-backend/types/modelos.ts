@@ -175,6 +175,10 @@ export type FilaUbicacion = {
   readonly descripcion: string | null;
 };
 
+export type FilaCampus = {
+  readonly campus: string;
+};
+
 export type FilaUbicacionConActivo = FilaUbicacion & {
   readonly activo: boolean;
 };

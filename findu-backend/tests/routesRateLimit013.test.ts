@@ -28,6 +28,7 @@ function cargarRutas() {
   jest.doMock('../controllers/catalogController', () => ({
     obtenerCategorias: jest.fn((_req, res) => res.sendStatus(200)),
     obtenerUbicaciones: jest.fn((_req, res) => res.sendStatus(200)),
+    obtenerCampus: jest.fn((_req, res) => res.sendStatus(200)),
   }));
   jest.doMock('../config/upload', () => ({
     single: uploadSingle,

@@ -1,5 +1,5 @@
 import pool = require('../config/database');
-import type { FilaCategoria, FilaUbicacion } from '../types/modelos';
+import type { FilaCampus, FilaCategoria, FilaUbicacion } from '../types/modelos';
 
 async function obtenerCategoriasActivas() {
   const resultado = await pool.query<FilaCategoria>(`
@@ -16,10 +16,23 @@ async function obtenerUbicacionesActivas(campus: string | undefined) {
   const resultado = await pool.query<FilaUbicacion>(`
     SELECT id, nombre, campus, piso, descripcion
     FROM ubicaciones
-    WHERE activo = TRUE AND campus = $1
+    WHERE activo = TRUE AND TRIM(campus) = $1
     ORDER BY LOWER(campus), LOWER(nombre)
   `, [campusNormalizado]);
   return resultado.rows;
 }
 
-export { obtenerCategoriasActivas, obtenerUbicacionesActivas };
+async function obtenerCampusActivos() {
+  const resultado = await pool.query<FilaCampus>(`
+    SELECT campus
+    FROM (
+      SELECT DISTINCT TRIM(campus) AS campus
+      FROM ubicaciones
+      WHERE activo = TRUE AND TRIM(campus) <> ''
+    ) AS campus_activos
+    ORDER BY LOWER(campus) ASC, campus ASC
+  `);
+  return resultado.rows;
+}
+
+export { obtenerCategoriasActivas, obtenerUbicacionesActivas, obtenerCampusActivos };

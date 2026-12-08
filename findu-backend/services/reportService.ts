@@ -95,12 +95,19 @@ async function resolverAlta(
   let ubicacion: { ubicacion_id: number | null; ubicacion_otro: string | null };
   if (forma.forma === 'id') {
     const resultado = await pool.query<FilaId>(
-      'SELECT id FROM ubicaciones WHERE id = $1 AND campus = $2 AND activo = TRUE',
-      [forma.ubicacion_id, forma.campus],
+      'SELECT id FROM ubicaciones WHERE id = $1 AND TRIM(campus) = $2 AND activo = TRUE',
+      [forma.ubicacion_id, forma.campus.trim()],
     );
     if (resultado.rows.length === 0) errorAlta('La ubicación no existe, está inactiva o no pertenece al campus');
     ubicacion = { ubicacion_id: resultado.rows[0].id, ubicacion_otro: null };
   } else {
+    const campusActivo = await pool.query(
+      'SELECT 1 FROM ubicaciones WHERE TRIM(campus) = $1 AND activo = TRUE LIMIT 1',
+      [forma.campus.trim()],
+    );
+    if (campusActivo.rows.length === 0) {
+      errorAlta('El campus no existe o no tiene ubicaciones activas');
+    }
     ubicacion = { ubicacion_id: null, ubicacion_otro: forma.ubicacion_otro };
   }
   return {

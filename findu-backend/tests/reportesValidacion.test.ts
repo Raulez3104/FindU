@@ -79,6 +79,9 @@ beforeEach(() => {
   archivos = new Set();
   pool.query.mockReset().mockImplementation(async (sql: string) => {
     if (/^SELECT id FROM (usuarios|categorias)/.test(sql)) return { rows: [{ id: 1 }] };
+    if (/^SELECT 1 FROM ubicaciones WHERE TRIM\(campus\) = \$1/.test(sql)) {
+      return { rows: [{ '?column?': 1 }] };
+    }
     throw new Error(`Consulta no prevista: ${sql}`);
   });
   cliente = {
@@ -185,6 +188,9 @@ describe('T5 revisión: límites del esquema en el contrato HTTP multipart', () 
     pool.query.mockImplementation(async (sql: string, valores: unknown[]) => {
       if (/^SELECT id FROM (usuarios|categorias|ubicaciones)/.test(sql)) {
         return { rows: [{ id: valores[0] }] };
+      }
+      if (/^SELECT 1 FROM ubicaciones WHERE TRIM\(campus\) = \$1/.test(sql)) {
+        return { rows: [{ '?column?': 1 }] };
       }
       // Nombre legacy inexistente: obliga a validar el fallback a texto libre.
       if (/^SELECT id, activo FROM ubicaciones/.test(sql)) return { rows: [] };

@@ -24,4 +24,14 @@ function obtenerUbicaciones(
     .catch(next);
 }
 
-export { obtenerCategorias, obtenerUbicaciones };
+function obtenerCampus(
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  return catalogService.obtenerCampusActivos()
+    .then(campus => res.json(campus))
+    .catch(() => res.status(500).json({ message: 'Error del servidor' }));
+}
+
+export { obtenerCategorias, obtenerUbicaciones, obtenerCampus };

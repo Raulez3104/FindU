@@ -218,8 +218,15 @@ describe('T3 correctiva: validación previa al INSERT según schema.sql', () => 
   test.each(casosLimites)
   ('%s permite exactamente %i caracteres (%s) y persiste sin truncar', (campo, max, caracter) => conDatos(async (fila, client) => {
     const texto = caracter.repeat(max);
-    const { id } = await crearReporte(conCampo(fila, campo, ` ${texto} `), opciones);
-    const guardado = (await client.query(`SELECT ${campo} AS texto, char_length(${campo}) AS caracteres FROM reportes WHERE id = $1`, [id])).rows[0];
+    const entrada = conCampo(fila, campo, ` ${texto} `);
+    if (campo === 'campus') {
+      await client.query(
+        'INSERT INTO ubicaciones (id, nombre, campus, activo) VALUES ($1, $2, $3, TRUE)',
+        [randomInt(1000000000, 2000000000), `${fila.marca}-campus-limite`, texto],
+      );
+    }
+    const { id: reporteId } = await crearReporte(entrada, opciones);
+    const guardado = (await client.query(`SELECT ${campo} AS texto, char_length(${campo}) AS caracteres FROM reportes WHERE id = $1`, [reporteId])).rows[0];
     expect(guardado).toEqual({ texto, caracteres: max });
   }, 1));
   const casosFueraInteger: Array<[string, number | string]> = ['categoria_id', 'ubicacion_id', 'autor.usuario', 'autor.admin'].flatMap((campo) =>
@@ -714,10 +721,21 @@ describe('T3: resolución del alta sin persistencia', () => {
     delete entrada.datos.ubicacion_id;
     const texto = fila.marca;
     entrada.datos.ubicacion_otro = ` ${texto} `;
-    entrada.datos.campus = `nuevo-${fila.marca}`;
+    entrada.datos.campus = fila.marca;
     const antes = (await client.query('SELECT COUNT(*) AS count FROM ubicaciones')).rows[0].count;
     expect(await resolverAlta(entrada, opciones)).toMatchObject({ ubicacion_id: null, ubicacion_otro: texto });
     expect((await client.query('SELECT COUNT(*) AS count FROM ubicaciones')).rows[0].count).toBe(antes);
+  }));
+
+  test('ubicacion_otro rechaza campus sin ubicaciones activas', () => conDatos(async (fila) => {
+    const entrada = alta(fila);
+    delete entrada.datos.ubicacion_id;
+    entrada.datos.ubicacion_otro = 'Patio';
+    entrada.datos.campus = `sin-${fila.marca}`;
+    await expect(resolverAlta(entrada, opciones)).rejects.toMatchObject({
+      status: 400,
+      message: 'El campus no existe o no tiene ubicaciones activas',
+    });
   }));
 
   type ModificarEntrada = (entrada: EntradaPrueba, fila: DatosPrueba) => void;
